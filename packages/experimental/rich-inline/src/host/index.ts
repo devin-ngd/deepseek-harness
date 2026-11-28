@@ -130,6 +130,7 @@ export class RichInline extends TypertRemoteService {
   private readonly config: Config
   private readonly domain: Promise<RichLedgerDomain>
   private readonly startup: Promise<void>
+  private readonly recoveryFailures = new Map<SessionId, Error>()
   private readonly mounts = new Map<RichMountId, Mount>()
   private readonly chains = new Map<SessionId, Promise<void>>()
   private readonly dispatching = new Map<SessionId, Promise<void>>()
@@ -275,6 +276,8 @@ export class RichInline extends TypertRemoteService {
     const pending = this.chains.get(sessionId) ?? Promise.resolve()
     const task = pending.then(async () => {
       if (this.closed) bad('Rich inline host is closed')
+      const recoveryFailure = this.recoveryFailures.get(sessionId)
+      if (recoveryFailure !== undefined) throw recoveryFailure
       const table = (await this.domain).table('sessions')
       let record = table.get(sessionId)
       if (record === undefined) {
@@ -326,7 +329,7 @@ export class RichInline extends TypertRemoteService {
 
   /** Verify an actual settled assistant marker before registering a new iframe lifetime.
    * @param request - identity read from the trusted conversation node.
-   * @returns new mount identity and full durable state.
+   * @returns new mount identity and full durable state after this Session's action recovery succeeds.
    */
   @Remote({ resources: { session: (request: RichMountRequest) => request.sessionId } })
   async mount(request: RichMountRequest): Promise<RichMountValue> {
@@ -953,8 +956,16 @@ export class RichInline extends TypertRemoteService {
 
   private async recover(): Promise<void> {
     const table = (await this.domain).table('sessions')
-    for (const [sessionId] of table.entries()) {
-      using inspection = await this.ctx.sessionQuery.observeSession(sessionId, { projectionMode: 'none' })
+    for (const [sessionId, record] of table.entries()) {
+      if (!Object.values(record.actions).some(action => !action.status.terminal || action.outbox)) continue
+      using inspection = await this.ctx.sessionQuery.observeSession(sessionId, { projectionMode: 'none' }).catch((error: unknown) => {
+        if (!(error instanceof Error) || !('code' in error)
+          || error.code !== 'SESSION_QUERY_CORRUPT_SESSION' && error.code !== 'SESSION_QUERY_SESSION_NOT_FOUND') throw error
+        this.recoveryFailures.set(sessionId, error)
+        this.ctx.logger.warn(`rich-inline: cannot recover pending actions for Session ${JSON.stringify(sessionId)} (${error.code}); restore its history and restart the Host`)
+        return undefined
+      })
+      if (inspection === undefined) continue
       let turn: number | null = null
       for (const event of inspection.events) {
         if (event.type === 'turn/start') turn = event.data.turn

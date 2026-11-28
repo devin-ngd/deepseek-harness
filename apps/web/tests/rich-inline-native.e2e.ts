@@ -79,7 +79,7 @@ class AcceptanceModel extends LlmAdapter {
         .flatMap(part => part.type === 'text' ? [part.text] : []).join('\n')
       expect(instructions).toContain('Rich inline rendering is enabled for this project')
       expect(instructions).toContain('You author code; the plugin validates')
-      expect(instructions).toContain('final reply consists of its marker(s)')
+      expect(instructions).toContain('The final result consists only of rich-html fenced object(s)')
       expect(instructions).toContain('Built-in appearance: the user selects one of several dark themes')
       expect(instructions).toContain('Do not copy the base sheet into answers')
       const formatCorrection = options.messages.findLast(message => message.role === 'user')?.source?.kind === 'rich-inline-format'

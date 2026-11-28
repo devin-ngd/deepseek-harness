@@ -11,7 +11,7 @@ import type { Session, SessionEvent, UserMessage } from '@deepseek-ai/dsh-sessio
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
-import type { SessionObservation } from '@deepseek-ai/dsh-session-query'
+import { SessionQueryError, type SessionObservation } from '@deepseek-ai/dsh-session-query'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { createAssistantMessage, createToolResultMessage, createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import Storage from '@deepseek-ai/dsh-storage'
@@ -75,7 +75,14 @@ const limits = { maxContentBytes: 2_097_152, maxInputBytes: 131_072, maxFileByte
   maxFormatRepairAttempts: 1, sourceOffloadMinBytes: 4_096, sourceReadMaxChars: 8_192, recoveryPageSize: 128, theme: 'cyber', accent: 'blue' } satisfies ProfileConfig
 
 async function harness(root?: string, seed: readonly SessionEvent[] = [], config: Partial<ProfileConfig> = {},
-  options: { live?: boolean; preset?: string; remote?: boolean; origin?: 'subagent'; beforeRichMount?: (ctx: Context, session: Session) => void } = {}) {
+  options: {
+    live?: boolean
+    preset?: string
+    remote?: boolean
+    origin?: 'subagent'
+    sessionId?: SessionId
+    beforeRichMount?: (ctx: Context, session: Session) => void
+  } = {}) {
   const dir = root ?? await mkdtemp(join(tmpdir(), 'dsh-rich-host-'))
   const ctx = new Context()
   if (options.preset !== undefined) ctx.provide('agentPresets', { composedPreset: () => options.preset } as never)
@@ -89,7 +96,7 @@ async function harness(root?: string, seed: readonly SessionEvent[] = [], config
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
   await ctx.plugin(NativeToolExecutor)
-  const session = ctx.sessions.create(SessionId('session-rich-unit'), { seed, ...(options.origin ? { meta: { origin: options.origin } } : {}) })
+  const session = ctx.sessions.create(options.sessionId ?? SessionId('session-rich-unit'), { seed, ...(options.origin ? { meta: { origin: options.origin } } : {}) })
   const pending: UserMessage[] = []
   const nextStep: UserMessage[] = []
   for (const event of seed) {
@@ -1140,6 +1147,52 @@ describe('RichInline Host', () => {
     expect(restored.snapshot.actions[0]?.actionId).toBe(request.actionId)
     expect(reopened.resolved).toHaveBeenCalled()
     expect(reopened.prompts).toHaveLength(0)
+  })
+  it.each(['settled', 'pending'] as const)('mounts a healthy Session beside corrupt history with %s actions', async (phase) => {
+    const h = await harness()
+    const mounted = await h.bind(await h.publish())
+    const request = intent(mounted)
+    await h.host.invoke(request)
+    if (phase === 'settled') {
+      await h.claim()
+      await h.tool('rich_inline_complete', { actionId: request.actionId, state: 'completed' })
+      await vi.waitFor(async () => {
+        const status = await h.host.status({ sessionId: request.sessionId, mountId: request.mountId, actionId: request.actionId })
+        expect(status.terminal).toBe(true)
+      })
+    }
+    const events = h.session.snapshotEvents()
+    await h.ctx.fiber.dispose()
+    const ledgerPath = join(h.dir, 'rich_inline.json')
+    const source = JSON.parse(await readFile(ledgerPath, 'utf8')) as { tables: { sessions: Record<string, RichSessionRecord> } }
+    const historyError = new SessionQueryError('Invalid stored turn', 'SESSION_QUERY_CORRUPT_SESSION')
+    let historyReadable = false
+    const reopened = await harness(h.dir, [], {}, {
+      sessionId: SessionId('session-rich-healthy'),
+      beforeRichMount(ctx) {
+        const query = ctx.sessionQuery.observeSession.bind(ctx.sessionQuery)
+        const observation: SessionObservation = {
+          source: 'prepared', header: h.session.header, events, cursor: events.at(-1)?.seq ?? -1,
+          inheritedEventCount: h.session.inheritedEventCount, retain: () => observation, [Symbol.dispose]() {},
+        }
+        vi.spyOn(ctx.sessionQuery, 'observeSession').mockImplementation((sessionId, options) => {
+          if (sessionId !== h.session.id) return query(sessionId, options)
+          if (!historyReadable) return Promise.reject(historyError)
+          return Promise.resolve(observation)
+        })
+      },
+    })
+    const healthy = await reopened.bind(await reopened.publish())
+    expect(healthy.snapshot.manifest.fallbackText).toBe('Arbitrary form fallback')
+    expect(reopened.resolved).not.toHaveBeenCalledWith(h.session.id)
+    expect(reopened.prompts).toEqual([])
+    expect(reopened.ctx.sessionQuery.observeSession).toHaveBeenCalledTimes(phase === 'settled' ? 1 : 2)
+    if (phase === 'pending') {
+      historyReadable = true
+      await expect(reopened.host.mount(mounted.snapshot.scope)).rejects.toBe(historyError)
+    }
+    const stored = JSON.parse(await readFile(ledgerPath, 'utf8')) as typeof source
+    expect(stored.tables.sessions[h.session.id]).toEqual(source.tables.sessions[h.session.id])
   })
   it('refuses malformed authoritative storage instead of treating its actions as absent', async () => {
     const h = await harness()
