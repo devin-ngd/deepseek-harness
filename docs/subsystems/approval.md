@@ -50,12 +50,12 @@ Both policies contribute their complete current meaning to the cache-safe runtim
 
 ## Approval request
 
-`ApprovalRequest` identifies the agent and tool action closely enough to route and audit the question. It deliberately omits tool arguments: an answerer attaches the prompt to the already-streamed tool call through `callId` instead of rendering a second copy that could drift. Optional `displayReason` carries requester-owned locale strings to presentation; `reason` remains the audit text.
+`ApprovalRequest` identifies the agent and tool action for routing and audit. `callId` links the prompt to the streamed tool call. When the requester provides the complete immutable arguments, `argumentsJson` carries them for live review and stays out of the approval audit events. Optional `displayReason` carries requester-owned locale strings to presentation. `reason` remains the audit text.
 
 ```ts type-equiv
 /**
- * Readonly same-process permission question. `callId` links to an already
- * presented tool call, so arguments are not duplicated here.
+ * Readonly same-process permission question. `callId` links to the tool call
+ * and optional `argumentsJson` carries its complete arguments for live review.
  */
 interface ApprovalRequest extends ApprovalRequestEvent {
   /**

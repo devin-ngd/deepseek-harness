@@ -67,6 +67,8 @@ export interface ApprovalRequestEvent {
   readonly toolName: string
   /** Exact tool call being decided, when available. */
   readonly callId?: ToolCallId
+  /** Complete JSON encoding of immutable tool arguments when supplied; absent when complete detail is unavailable. */
+  readonly argumentsJson?: string
   /** Human-readable reason supplied by the asker. */
   readonly reason?: string
   /** Localized presentation only; never persisted in approval audit events. */

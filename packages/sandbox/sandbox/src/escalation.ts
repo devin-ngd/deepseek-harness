@@ -173,6 +173,7 @@ export interface EscalationApprover<A = object, C = string> {
     agent: A
     toolName: string
     callId: C
+    argumentsJson?: string
     reason: string
     displayReason?: { readonly en: string; readonly [locale: string]: string }
     signal?: AbortSignal
@@ -195,6 +196,8 @@ export interface EscalationApproval<A = object, C = string> {
   callId: C
   /** The tool name recorded on the approval request. */
   toolName: string
+  /** Complete tool arguments for the approver to inspect, when the caller makes them available. */
+  argumentsJson?: string
   /** The tool-execution abort signal the approval request rides, when present. */
   signal?: AbortSignal
 }
@@ -252,6 +255,7 @@ export async function approveEscalation<A, C>(request: EscalationRequest, approv
     agent: approval.agent,
     toolName: approval.toolName,
     callId: approval.callId,
+    ...approval.argumentsJson !== undefined ? { argumentsJson: approval.argumentsJson } : {},
     reason: `escalate sandbox to ${mode}: ${justification}`,
     displayReason: escalationDisplayReason(mode, justification),
     ...approval.signal ? { signal: approval.signal } : {},

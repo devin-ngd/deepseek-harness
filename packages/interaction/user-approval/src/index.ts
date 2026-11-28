@@ -123,8 +123,8 @@ export function setApprovalPolicy(session: Session, policy: ApprovalPolicy): voi
 }
 
 /**
- * Readonly same-process permission question. `callId` links to an already
- * presented tool call, so arguments are not duplicated here.
+ * Readonly same-process permission question. `callId` links to the tool call
+ * and optional `argumentsJson` carries its complete arguments for live review.
  */
 export interface ApprovalRequest extends ApprovalRequestEvent {
   /**

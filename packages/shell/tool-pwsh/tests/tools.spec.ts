@@ -758,7 +758,8 @@ describe('sandbox escalation through ctx.approval', () => {
 
   it('runs a granted foreground or background call under the approved mode', async () => {
     const { ctx, bash } = await setupSandboxed(true)
-    ctx.on('approval/request', () => Promise.resolve<ApprovalOutcome>('allowed-once'))
+    const approvals = vi.fn<(request: { argumentsJson?: string }) => Promise<ApprovalOutcome>>().mockResolvedValue('allowed-once')
+    ctx.on('approval/request', approvals)
     const agent = sandboxAgent(undefined, ctx)
     await ctx.agents.register(agent)
     const foreground = await executeToolFixture(ctx, {
@@ -774,6 +775,9 @@ describe('sandbox escalation through ctx.approval', () => {
     expect(ctx.jobs.list(agent.id)).toEqual([])
     const background = await call(ctx, 'pwsh', { ...escalate, run_in_background: true }, agent)
     expect(text(background)).toBe(`started background job ${currentId(ctx, agent)}`)
+    expect(approvals.mock.calls.map(([request]) => request.argumentsJson)).toEqual([
+      JSON.stringify(escalate), JSON.stringify({ ...escalate, run_in_background: true }),
+    ])
     expect(bash.modes).toEqual(['workspace-write', 'workspace-write'])
   })
 

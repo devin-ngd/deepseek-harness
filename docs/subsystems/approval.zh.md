@@ -50,12 +50,12 @@ type ApprovalPolicy = 'ask' | 'never'
 
 ## 审批请求
 
-`ApprovalRequest` 以足够精确的方式标识 agent 和工具操作，以便路由和审计该问题。它有意省略工具参数：应答者通过 `callId` 将提示附加到已流式输出的工具调用上，而非渲染另一份可能漂移的副本。可选的 `displayReason` 向界面传递请求方提供的本地化字符串；`reason` 仍是审计文本。
+`ApprovalRequest` 标识用于路由和审计的 agent 与工具操作。`callId` 将提示关联到已流式输出的工具调用。请求方提供完整的不可变参数时，`argumentsJson` 携带这些参数供现场核对，审批审计事件不记录该字段。可选的 `displayReason` 向界面传递请求方提供的本地化字符串。`reason` 仍是审计文本。
 
 ```ts type-equiv
 /**
- * Readonly same-process permission question. `callId` links to an already
- * presented tool call, so arguments are not duplicated here.
+ * Readonly same-process permission question. `callId` links to the tool call
+ * and optional `argumentsJson` carries its complete arguments for live review.
  */
 interface ApprovalRequest extends ApprovalRequestEvent {
   /**

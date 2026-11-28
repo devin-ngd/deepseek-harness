@@ -294,6 +294,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         agent: exec.agent,
         callId: exec.callId,
         toolName: 'pwsh',
+        ...exec.arguments !== undefined ? { argumentsJson: JSON.stringify(exec.arguments) } : {},
         signal: exec.signal,
       },
     )
