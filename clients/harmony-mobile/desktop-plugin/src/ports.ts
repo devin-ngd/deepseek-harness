@@ -31,6 +31,7 @@ export function profileServicePorts(ctx: Context, window?: SessionWindowPolicy):
       return 'accepted'
     },
   }, rich: {
+    appearance: () => ctx.richInline.appearance(),
     mount: request => ctx.richInline.mount(request), snapshot: request => ctx.richInline.snapshot(request),
     saveDraft: request => ctx.richInline.saveDraft(request), invoke: request => ctx.richInline.invoke(request), status: request => ctx.richInline.status(request),
     dispose: async request => { await ctx.richInline.dispose(request) },

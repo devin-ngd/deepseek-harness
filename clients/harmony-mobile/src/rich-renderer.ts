@@ -1,5 +1,6 @@
 /** Browser reference renderer using the canonical guest SDK and the same restricted gate intended for a native message port. */
-import type { RichMountValue, RichSnapshot } from './upstream.ts'
+import type { RichSnapshot } from './upstream.ts'
+import type { MobileRichMount } from './domain.ts'
 import type { GuestRequestOwner } from './relay-guest.ts'
 import { RelayGuestGate } from './relay-guest.ts'
 import { canonicalRichJson, guestSdk, richThemeCss } from './upstream-domain.ts'
@@ -30,7 +31,7 @@ export async function verifyRichContent(snapshot: RichSnapshot): Promise<boolean
 /** Scoped HTML/CSS/JS reference carrier, qualified only in Chrome until native ArkWeb APIs are compiled and exercised. */
 export class BrowserRichRenderer {
   private gate: RelayGuestGate | undefined
-  private mount: RichMountValue | undefined
+  private mount: MobileRichMount | undefined
   private sequence = 0
   private listener: ((event: MessageEvent) => void) | undefined
   private errorValue: string | null = null
@@ -45,7 +46,7 @@ export class BrowserRichRenderer {
     this.frame.contentWindow?.postMessage({ protocol: 'lumina-rich/1', mountId: this.mount.mountId, renderRevision: this.mount.snapshot.scope.renderRevision, seq: ++this.sequence, packetId: 'mobile-host-' + this.sequence, type, payload }, '*')
   }
   /** @param mount - already decoded native-owned mount. @returns whether executable rendering was activated; incompatibility uses useful static text. */
-  async open(mount: RichMountValue): Promise<boolean> {
+  async open(mount: MobileRichMount): Promise<boolean> {
     await this.close(); this.mount = mount; this.sequence = 0; this.errorValue = null
     const snapshot = mount.snapshot, m = snapshot.manifest
     const mismatch = this.policy.rendererVersion !== MOBILE_RENDERER_VERSION ? 'renderer-version-mismatch' : snapshot.protocol !== 'lumina-rich/1' ? 'rich-protocol-mismatch' : !await verifyRichContent(snapshot) ? 'content-hash-mismatch' : null
@@ -84,7 +85,7 @@ export class BrowserRichRenderer {
     const nonce = crypto.randomUUID().replaceAll('-', '')
     const shim = `(() => { const listeners=new Set(); Object.defineProperty(window,'richGuest',{value:Object.freeze({send:packet=>parent.postMessage(packet,'*'),subscribe:callback=>{listeners.add(callback);return()=>listeners.delete(callback)}})}); addEventListener('message',event=>{if(event.source===parent)for(const listener of listeners)listener(event.data)}); addEventListener('click',event=>{if(event.target instanceof Element && event.target.closest('a'))event.preventDefault()},true); })();`
     const code = (shim + '\n' + guestSdk(mount.mountId, snapshot.scope.renderRevision, this.policy.packetBytes) + '\n' + m.js).replace(/<\/script/gi, '<\\/script')
-    const css = richThemeCss({ theme: 'dark', accent: 'auto' }) + '\n' + m.css + '\nhtml,body{margin:0;max-width:100%;overflow-wrap:anywhere}*{box-sizing:border-box}img,svg,canvas{max-width:100%;height:auto}input,select,textarea,button{min-height:44px;max-width:100%;font:inherit}pre,.rich-table-wrap{overflow:auto;max-width:100%}form{min-width:0}label{min-width:0}@media(max-width:480px){.rich-grid{grid-template-columns:1fr!important}.rich-actions{flex-wrap:wrap}}'
+    const css = richThemeCss(mount.appearance ?? { theme: 'dark', accent: 'auto' }) + '\n' + m.css + '\nhtml,body{margin:0;max-width:100%;overflow-wrap:anywhere}*{box-sizing:border-box}img,svg,canvas{max-width:100%;height:auto}input,select,textarea,button{min-height:44px;max-width:100%;font:inherit}pre,.rich-table-wrap{overflow:auto;max-width:100%}form{min-width:0}label{min-width:0}@media(max-width:480px){.rich-grid{grid-template-columns:1fr!important}.rich-actions{flex-wrap:wrap}}'
     const csp = `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src data:; media-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; worker-src 'none'; object-src 'none'`
     // The opaque sandbox prevents generated HTML from observing the trusted parent bridge. CSP blocks all guest network access.
     this.frame.srcdoc = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${csp}"><style>${css.replace(/<\/style/gi, '<\\/style')}</style></head><body><div data-rich-content-root>${m.html}</div><script nonce="${nonce}">${code}</script></body></html>`

@@ -1,9 +1,22 @@
 /** Bounded domain admission shared by transport consumers and native provider implementations. */
-import type { JsonValue, SessionWireEvent, RichSnapshot, RichActionStatus, RichReceipt } from './upstream.ts'
+import type { JsonValue, SessionWireEvent, RichMountValue, RichSnapshot, RichActionStatus, RichReceipt } from './upstream.ts'
+import type { RichAppearance } from '../../../packages/experimental/rich-inline/src/shared/theme.ts'
 import type { SessionId } from './protocol.ts'
 import { id } from './protocol.ts'
 import { TransportError } from './wire.ts'
-import { assertSessionWireEvent, SESSION_FORMAT_VERSION, isRichValues, typedRichValuesValid } from './upstream-domain.ts'
+import { assertSessionWireEvent, SESSION_FORMAT_VERSION, isRichValues, RICH_THEMES, typedRichValuesValid } from './upstream-domain.ts'
+
+/** Presentation settings travel beside the canonical rich mount and its hashed publication. */
+export type MobileRichMount = RichMountValue & { readonly appearance?: RichAppearance }
+
+/** @param value - optional desktop profile appearance. @returns a supported local theme and accent, or undefined for the legacy palette. */
+export function decodeRichAppearance(value: JsonValue | undefined): RichAppearance | undefined {
+  if (value === undefined || value === null || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const theme = value.theme === 'none' ? 'none' : RICH_THEMES.find(name => name === value.theme)
+  const accent = value.accent
+  if (theme === undefined || accent !== 'auto' && accent !== 'blue' && accent !== 'violet' && accent !== 'teal') return undefined
+  return { theme, accent }
+}
 
 /** Deployment-owned resource bounds; no provider silently supplies defaults. */
 export interface DomainLimits { readonly maxBytes: number; readonly maxEvents: number; readonly maxBlocks: number; readonly maxText: number; readonly maxRichBlocks: number }

@@ -7,6 +7,8 @@ import type { AdmissionJournal, AdmissionRecord } from './admission-journal.ts'
 import { admissionKey } from './admission-journal.ts'
 import type { RestrictedReads } from './read-adapter.ts'
 import type { JsonValue } from './upstream.ts'
+import type { RichAppearance } from '../../../packages/experimental/rich-inline/src/shared/theme.ts'
+import type { MobileRichMount } from './domain.ts'
 import { parseActionRequest, parseInvokeRequest, parseSaveDraftRequest } from './upstream.ts'
 import type {
   RichMountRequest, RichMountValue, RichMountRequestId, RichSnapshot, RichSaveDraftRequest, RichInvokeRequest,
@@ -24,6 +26,7 @@ export interface DesktopOperationPorts {
     findPromptReceipt(sessionId: SessionId, requestId: SessionRequestId): Promise<'accepted' | 'absent' | 'unavailable'>
   }
   readonly rich: {
+    appearance?(): RichAppearance
     mount(request: RichMountRequest): Promise<RichMountValue>
     snapshot(request: RichMountRequestId): Promise<RichSnapshot>
     saveDraft(request: RichSaveDraftRequest): Promise<RichReceipt>
@@ -54,7 +57,7 @@ interface Lease { readonly deviceId: DeviceId; readonly epoch: number; readonly 
 /** Stable mobile receipt state is distinct from a DSH turn's completion. */
 export interface AdmissionView { readonly accepted: boolean; readonly state: 'accepted' | 'unknown'; readonly requestId: SessionRequestId }
 /** Detached results on the typed in-memory fixture transport. A future network transport needs a response parser. */
-export type MobileResult = AdmissionView | SessionCancelValue | SessionFollowFrame | RichMountValue | RichSnapshot
+export type MobileResult = AdmissionView | SessionCancelValue | SessionFollowFrame | MobileRichMount | RichSnapshot
   | RichReceipt | RichActionStatus | null | { readonly disposed: true } | readonly ApprovalView[] | { readonly mobileRead: JsonValue }
 
 /** Sole bounded mobile request executor. Unsupported operations fail here before service calls. */
@@ -171,6 +174,7 @@ export abstract class ScopedDesktopExecutor {
         if (this.leases.size + this.pendingMounts >= this.config.maxMountedBlocks) throw new LinkError('queue-full')
         this.pendingMounts++
         try {
+          const appearance = this.services.rich.appearance?.()
           const mounted = await this.services.rich.mount({ sessionId, messageId: id<'MessageId'>(text(payload.messageId)), blockId: id<'rich-inline-block'>(text(payload.blockId)) })
           const mountId = id<'rich-inline-mount'>('mobile-mount-' + ++this.nextLease)
           const lease: Lease = { deviceId: command.deviceId, epoch: command.grantEpoch, sessionId,
@@ -180,7 +184,7 @@ export abstract class ScopedDesktopExecutor {
             if (this.closed) throw new LinkError('closed')
             this.devices.authorize(command, sessionId)
           } catch (error) { await this.disposeLeases([[mountId, lease]]); throw error }
-          return { mountId, snapshot: mounted.snapshot }
+          return { mountId, snapshot: mounted.snapshot, ...(appearance === undefined ? {} : { appearance }) }
         } finally { this.pendingMounts-- }
       }
       case 'rich.snapshot': case 'rich.dispose': {

@@ -1,12 +1,12 @@
 /** Native-owned orchestration connects decoded BFF traffic to semantic state and scoped rich mounts. */
-import type { JsonValue, RichMountValue } from './upstream.ts'
+import type { JsonValue, RichSnapshot } from './upstream.ts'
 import type { MobileCommand, MobileOperation, CommandId } from './link-protocol.ts'
 import { MOBILE_LINK_PROTOCOL } from './link-protocol.ts'
 import { SemanticPhone } from './semantic-phone.ts'
 import type { RichReference, PhoneView } from './semantic-phone.ts'
 import type { WireItem, WireResume } from './wire.ts'
 import { jsonPayload, TransportError } from './wire.ts'
-import { boolean, decodeAction, decodeReceipt, integer, object, string } from './domain.ts'
+import { boolean, decodeAction, decodeReceipt, decodeRichAppearance, integer, object, string, type MobileRichMount } from './domain.ts'
 import { canonical, id } from './protocol.ts'
 import type { FollowPolicy } from './follow-policy.ts'
 import { followPause, validateFollowPolicy } from './follow-policy.ts'
@@ -25,7 +25,7 @@ export interface PhoneCoreConfig { readonly grantEpoch: number; readonly ttlMs: 
 /** Local generation diagnostic; no payload, credential or additional wire field is included. */
 export interface CommandGeneration { readonly commandId: CommandId; readonly operation: MobileOperation; readonly generatedAt: number; readonly expiresAt: number; readonly ttlMs: number }
 /** Useful fallback stays on a persisted native reference; unrecognized response HTML is never rendered. */
-export type RichDisplay = { readonly kind: 'ready'; readonly mount: RichMountValue } | { readonly kind: 'fallback'; readonly text: string; readonly reason: string }
+export type RichDisplay = { readonly kind: 'ready'; readonly mount: MobileRichMount } | { readonly kind: 'fallback'; readonly text: string; readonly reason: string }
 /** Connected core shares normalization with native fixtures and Chrome; transport loss never dispatches a new task. */
 export class PhoneCore {
   private commandObservationFailures = 0
@@ -89,7 +89,7 @@ export class PhoneCore {
       if (reference === undefined) throw new TransportError('scope-denied')
       if (this.mounts.size >= this.config.maxMounts) throw new TransportError('queue-full')
       const response = object(await this.provider.request(this.command(operation, payload))), mountId = id<'rich-inline-mount'>(string(response.mountId, 128))
-      let snapshot: RichMountValue['snapshot']
+      let snapshot: RichSnapshot
       try { snapshot = this.model.richSnapshot(response.snapshot!, reference) }
       catch (error) {
         // The owner-bound mount reply created this lease; release it before exposing a domain failure.
@@ -99,7 +99,8 @@ export class PhoneCore {
       }
       this.mounts.set(mountId, { reference, instance: this.model.resume.instance })
       this.model.verifiedConnection()
-      return jsonPayload({ mountId, snapshot } satisfies RichMountValue)
+      const appearance = decodeRichAppearance(response.appearance)
+      return jsonPayload({ mountId, snapshot, ...(appearance === undefined ? {} : { appearance }) } satisfies MobileRichMount)
     }
     if (operation.startsWith('rich.')) {
       const mountId = string(payload.mountId, 128), lease = this.mounts.get(mountId)
@@ -172,9 +173,11 @@ export class PhoneCore {
     this.model.admissionState('cancel_requested', null, cut)
   }
   /** @param reference - trusted persisted block. @returns fresh mount; history restoration never resubmits a task. */
-  async mount(reference: RichReference): Promise<RichMountValue> {
+  async mount(reference: RichReference): Promise<MobileRichMount> {
     const result = object(await this.request('rich.mount', { sessionId: reference.sessionId, messageId: reference.messageId, blockId: reference.blockId, guestProtocol: 'lumina-rich/1' }))
-    return { mountId: id<'rich-inline-mount'>(string(result.mountId, 128)), snapshot: this.model.richSnapshot(result.snapshot!, reference) }
+    const appearance = decodeRichAppearance(result.appearance)
+    return { mountId: id<'rich-inline-mount'>(string(result.mountId, 128)), snapshot: this.model.richSnapshot(result.snapshot!, reference),
+      ...(appearance === undefined ? {} : { appearance }) }
   }
   /** @param reference - persisted native-selected block. @returns admitted mount or original readable fallback on incompatible/invalid domain data; unknown transport outcomes still throw. */
   async mountDisplay(reference: RichReference): Promise<RichDisplay> {

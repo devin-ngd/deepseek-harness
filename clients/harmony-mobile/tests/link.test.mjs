@@ -64,6 +64,21 @@ test('whole-session cancellation is forwarded once for a duplicate transport com
   } finally { await lab.close() }
 })
 
+test('rich mount carries the current desktop palette beside the original publication', async () => {
+  const lab = createLinkLab()
+  try {
+    const payload = mountPayload(lab)
+    const original = await lab.phone.request('rich.mount', payload)
+    assert.equal(original.appearance, undefined)
+    await lab.phone.request('rich.dispose', { mountId: original.mountId })
+
+    lab.host.rich.appearance = () => ({ theme: 'cyber', accent: 'teal' })
+    const themed = await lab.phone.request('rich.mount', payload)
+    assert.deepEqual(themed.appearance, { theme: 'cyber', accent: 'teal' })
+    assert.deepEqual(themed.snapshot, original.snapshot)
+  } finally { await lab.close() }
+})
+
 test('canonical guest SDK saves latest input, submits over relay and reads completion after history reopen', async () => {
   const lab = createLinkLab(), errors = []
   let gate, deliver

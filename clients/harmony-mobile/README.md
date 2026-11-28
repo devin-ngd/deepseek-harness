@@ -17,6 +17,8 @@ The following baseline describes 2026-10-18, when on-site deployment and activat
 
 Develop a native ArkUI phone client for desktop-owned DSH Sessions. ArkWeb renders scoped HTML/CSS/JS through the shared rich-inline guest SDK. Guests receive no Electron or arbitrary host execution bridge. Source configuration is disabled by default; tests use fixed replay, synthetic identities and isolated worlds.
 
+The native conversation uses the desktop profile's Rich Inline theme and accent when a card opens or reopens. It keeps the phone's wrapping and touch sizing. Older desktop plugins that omit appearance use the graphite theme.
+
 The [phase76 single-window closeout](docs/phase76.2-field-closeout.md) records a successful original HUKS proof and grant9, followed by verified revocation10/active0 after automatic review blocked the exact six-field public-pair upload twice. No control/data authentication or task ran; the installed original-signature app and frozen candidate remain retained.
 
 ## Contents

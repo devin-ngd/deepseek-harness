@@ -5,11 +5,11 @@ import { parsePublicTrustDocument, publicTrustRecord, canonicalPublicTrust, asse
 import { PairedProductTransport, type ProductConnection, type ProductTransportPolicy } from './paired-product-transport.ts'
 import { PhoneCore, type PhoneCoreConfig } from './phone-core.ts'
 import { SemanticPhone, type PhoneView } from './semantic-phone.ts'
-import type { DomainLimits } from './domain.ts'
+import type { DomainLimits, MobileRichMount } from './domain.ts'
 import { object, string } from './domain.ts'
 import { id } from './protocol.ts'
 import { jsonPayload, TransportError } from './wire.ts'
-import type { JsonValue, RichMountValue } from './upstream.ts'
+import type { JsonValue } from './upstream.ts'
 import type { CleanupScheduler } from '../integration/connection-lifetime.ts'
 import type { MobileOperation } from './link-protocol.ts'
 /** All capacities and retry choices belong to the local app policy, never a paired/guest packet. */
@@ -17,7 +17,7 @@ export interface MobileProductPolicy { readonly enabled: boolean; readonly trust
 /** Native owns SDK connections. Fixed replay tests supply the actual ETS owner with substituted platform IO. */
 export interface MobileProductPorts { readonly storage: ProductTrustStorage; readonly scheduler: CleanupScheduler; readonly clock: () => number; verifyTrust(record: ProductTrustRecord, document: PublicTrustDocument, previous?: PublicTrustDocument): Promise<void>; connect(record: ProductTrustRecord, status: (state: string) => void, received: (packet: string) => void): Promise<ProductConnection> }
 /** Sanitized product DTO: no pairing record, HUKS alias, raw Session log or host path reaches the visual layer. */
-export interface MobileProductView { readonly pairing: 'unpaired' | 'paired' | 'revoked' | 'blocked'; readonly connection: string; readonly error: string; readonly projects: readonly { readonly projectId: string; readonly title: string; readonly sessionIds: readonly string[] }[]; readonly sessions: readonly { readonly sessionId: string; readonly projectId: string | null; readonly title: string }[]; readonly selected: string; readonly transcript: PhoneView | null; readonly rich: RichMountValue | null }
+export interface MobileProductView { readonly pairing: 'unpaired' | 'paired' | 'revoked' | 'blocked'; readonly connection: string; readonly error: string; readonly projects: readonly { readonly projectId: string; readonly title: string; readonly sessionIds: readonly string[] }[]; readonly sessions: readonly { readonly sessionId: string; readonly projectId: string | null; readonly title: string }[]; readonly selected: string; readonly transcript: PhoneView | null; readonly rich: MobileRichMount | null }
 /** One app lifetime. Task/action results are never inferred from transport connection status. */
 export class MobileProduct {
   private readonly trust: ProductTrustOwner
@@ -29,7 +29,7 @@ export class MobileProduct {
   private readonly lifetime = new AbortController()
   private command = 0
   private richTail = Promise.resolve()
-  private richMount: RichMountValue | null = null
+  private richMount: MobileRichMount | null = null
   private catalog: Pick<MobileProductView, 'projects' | 'sessions'> = { projects: [], sessions: [] }
   private pairing: MobileProductView['pairing'] = 'unpaired'
   private connection = 'disabled'

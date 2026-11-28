@@ -208,6 +208,27 @@ test('fork-inherited rich view is read-only and native core denies mutation befo
   await core.mount(reference)
   await assert.rejects(core.request('rich.invoke', { mountId: 'mount' }), error => error.code === 'read-only'); assert.equal(calls, 1)
 })
+test('phone mounts supported desktop themes and keeps older or unknown replies readable', async () => {
+  const model = new SemanticPhone(owner, limits, 256)
+  model.accept(item(snapshot([assistant(0, [{ type: 'text', text: '```rich-inline\n{"blockId":"demo-form"}\n```' }])])))
+  const reference = model.view.messages[0].rich[0]
+  const publication = richFixture(owner.sessionId)
+  const appearances = [undefined, { theme: 'cyber', accent: 'teal' }, { theme: 'none', accent: 'auto' }, { theme: 'future', accent: 'red' }]
+  let call = 0
+  const provider = {
+    request: async () => ({ mountId: 'mount-' + call, snapshot: publication, appearance: appearances[call++] }),
+    async *follow() {}, close: async () => {},
+  }
+  let command = 0
+  const core = new PhoneCore(provider, model, { follow: { mode: 'once' }, grantEpoch: 1, ttlMs: 1000,
+    clock: () => 1, nextCommandId: () => 'native-command-' + ++command, maxMounts: 4, maxIntents: 8 })
+  const mounted = []
+  try {
+    for (let i = 0; i < appearances.length; i++) mounted.push(await core.mount(reference))
+    assert.deepEqual(mounted.map(mount => mount.appearance), [...appearances.slice(0, 3), undefined])
+    assert.ok(mounted.every(mount => mount.snapshot.manifest.contentHash === publication.manifest.contentHash))
+  } finally { await core.close() }
+})
 test('lost native task receipt never resends, read-only reconciliation preserves unknown outcome', async () => {
   let calls = 0
   const model = new SemanticPhone(owner, limits, 256), provider = { request: async command => { calls++; if (command.operation === 'task.submit') throw new Error('lost'); return { accepted: false, state: 'unknown', requestId: 'intent' } }, async *follow() {}, close: async () => {} }
