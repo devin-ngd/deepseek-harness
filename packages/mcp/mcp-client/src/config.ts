@@ -12,6 +12,7 @@ import type { ReconnectConfig } from './connection.ts'
 import { OAuthSchema } from './oauth-options.ts'
 import type { McpOAuthConfigInput } from './oauth-options.ts'
 import type { Config, StdioConfig, StreamableHttpConfig } from './index.ts'
+import type { ReadOnlyToolRetry } from './tool-retry.ts'
 
 /** Default timeout for individual MCP tool calls and resource requests (ms). */
 const DEFAULT_TOOL_CALL_TIMEOUT_MS = 60_000
@@ -45,6 +46,11 @@ export const ReconnectSchema: z<ReconnectConfig> = z.object({
   maxAttempts: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(RECONNECT_DEFAULTS.maxAttempts),
 })
 
+const ReadOnlyToolRetrySchema: z<ReadOnlyToolRetry> = z.object({
+  tools: z.array(z.string().min(1)).min(1).required(),
+  protocolCodes: z.array(z.number().step(1)),
+})
+
 /* jscpd:ignore-start */
 // The catalog generator statically walks these literals and rejects spreads and
 // computed keys, so the transports restate their shared rows by construction.
@@ -53,6 +59,7 @@ export const ReconnectSchema: z<ReconnectConfig> = z.object({
 export const StdioSchema = z.object({
   transport: z.const('stdio'),
   serverName: z.string().required().pattern(SERVER_NAME_PATTERN),
+  readOnlyToolRetry: z.union([z.const(undefined), ReadOnlyToolRetrySchema]),
   command: z.string().required(),
   args: z.array(String).default([]),
   env: z.dict(String).default({}),
@@ -73,6 +80,7 @@ export const StreamableHttpSchema = z.object({
   transport: z.const('streamable-http'),
   oauth: z.union([z.const(undefined), OAuthSchema]),
   serverName: z.string().required().pattern(SERVER_NAME_PATTERN),
+  readOnlyToolRetry: z.union([z.const(undefined), ReadOnlyToolRetrySchema]),
   url: z.string().required(),
   headers: z.dict(String).default({}),
   toolCallTimeoutMs: z.number().default(DEFAULT_TOOL_CALL_TIMEOUT_MS),

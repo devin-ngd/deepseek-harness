@@ -218,6 +218,7 @@ export function startConnection(
           serverName: config.serverName,
           toolCallTimeoutMs: config.toolCallTimeoutMs,
           signal,
+          ...config.readOnlyToolRetry === undefined ? {} : { readOnlyToolRetry: config.readOnlyToolRetry },
           ...binding.redacting ? { redact: (text: string) => binding.redact(text) } : {},
           ...loader === undefined ? {} : { loader },
         }, disposers, () => isCurrent(record))

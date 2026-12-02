@@ -26,11 +26,14 @@ import type { JsonSchemaNode } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { describeError, McpLocalError, mcpRequestError, McpToolError } from './diagnostic.ts'
 import type { McpToolLoader } from './tool-loading.ts'
+import { retryReadOnlyTool, type ReadOnlyToolRetry } from './tool-retry.ts'
 
 /** Resolved options relevant to tool bridging. */
 export interface ToolBridgeOptions {
   serverName: string
   toolCallTimeoutMs: number
+  /** Explicit retry admission for this server's named read-only tools. */
+  readOnlyToolRetry?: ReadOnlyToolRetry
   /** Generation cancellation combined with each tool execution's signal. */
   signal: AbortSignal
   /**
@@ -190,11 +193,14 @@ export async function syncTools(
         }
         let result: Awaited<ReturnType<Client['callTool']>>
         try {
-          result = await client.callTool(
-            { name: tool.name, arguments: args },
-            { signal: AbortSignal.any([execution.signal, opts.signal]),
-              timeout: opts.toolCallTimeoutMs, toolDefinition: callDefinition },
+          const signal = AbortSignal.any([execution.signal, opts.signal])
+          const send = (timeout: number) => client.callTool(
+            { name: tool.name, arguments: args }, { signal, timeout, toolDefinition: callDefinition },
           )
+          const retry = opts.readOnlyToolRetry
+          result = retry?.tools.includes(tool.name)
+            ? await retryReadOnlyTool(send, opts.toolCallTimeoutMs, signal, retry.protocolCodes)
+            : await send(opts.toolCallTimeoutMs)
         } catch (error) {
           // The SDK reports an aborted signal as a request timeout; cancellation
           // and generation closure are reported as their own reasons instead.

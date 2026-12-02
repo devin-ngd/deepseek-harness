@@ -20,6 +20,7 @@ import z from '@deepseek-ai/schemastery'
 import { scopeOf } from '@deepseek-ai/dsh-scope'
 import { resolveReconnectPolicy, startConnection } from './connection.ts'
 import type { ReconnectConfig } from './connection.ts'
+import type { ReadOnlyToolRetry } from './tool-retry.ts'
 import { hasOAuthWithAuthorizationHeader, StdioSchema, StreamableHttpSchema } from './config.ts'
 import type { ConfigInput } from './config.ts'
 import { registerServerContext } from './server-context.ts'
@@ -68,6 +69,8 @@ export interface StdioConfig {
    * unique among live mcp-client instances in the same registration scope.
    */
   serverName: string
+  /** Opt in named read-only tools to one retry on configured request failures. */
+  readOnlyToolRetry?: ReadOnlyToolRetry
   /** Executable used to start the server. */
   command: string
   /** Arguments passed directly, without shell interpolation. */
@@ -108,6 +111,8 @@ export interface StreamableHttpConfig {
    * unique among live mcp-client instances in the same registration scope.
    */
   serverName: string
+  /** Opt in named read-only tools to one retry on configured request failures. */
+  readOnlyToolRetry?: ReadOnlyToolRetry
   /** MCP endpoint URL. */
   url: string
   /** Additional headers attached to MCP requests. */

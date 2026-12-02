@@ -2559,7 +2559,7 @@ export interface LspLocalServerConfig {
 ## `@deepseek-ai/dsh-mcp-client`
 
 - `inject`: `tools`
-- `source`: [`packages/mcp/mcp-client/src/index.ts:136`](../packages/mcp/mcp-client/src/index.ts)
+- `source`: [`packages/mcp/mcp-client/src/index.ts:141`](../packages/mcp/mcp-client/src/index.ts)
 
 ```ts config-catalog
 /** Configuration for one stdio or Streamable HTTP MCP server. */
@@ -2575,6 +2575,8 @@ export interface StdioConfig {
    * unique among live mcp-client instances in the same registration scope.
    */
   serverName: string
+  /** Opt in named read-only tools to one retry on configured request failures. */
+  readOnlyToolRetry?: ReadOnlyToolRetry
   /** Executable used to start the server. */
   command: string
   /** Arguments passed directly, without shell interpolation. */
@@ -2615,6 +2617,8 @@ export interface StreamableHttpConfig {
    * unique among live mcp-client instances in the same registration scope.
    */
   serverName: string
+  /** Opt in named read-only tools to one retry on configured request failures. */
+  readOnlyToolRetry?: ReadOnlyToolRetry
   /** MCP endpoint URL. */
   url: string
   /** Additional headers attached to MCP requests. */
@@ -2637,6 +2641,14 @@ export interface StreamableHttpConfig {
   toolLoading: 'eager' | 'on-demand'
   /** Maximum characters of each tool's summary in an on-demand server's prompt catalog (default 160). */
   catalogDescriptionMaxLength: number
+}
+
+/** Operator-confirmed read-only tools and optional server-specific JSON-RPC errors. */
+export interface ReadOnlyToolRetry {
+  /** Raw upstream tool names whose calls can be repeated. */
+  tools: string[]
+  /** JSON-RPC errors this deployment permits retrying for those tools. */
+  protocolCodes?: number[]
 }
 
 /** Automatic reconnect policy for one MCP server connection. */

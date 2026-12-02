@@ -1,7 +1,7 @@
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
+import { Client, InMemoryTransport, ProtocolError } from '@modelcontextprotocol/client'
 import { Context } from '@deepseek-ai/cordis'
 import AttachmentStore, { AttachmentError } from '@deepseek-ai/dsh-attachment'
 import type { AttachmentId } from '@deepseek-ai/dsh-attachment/types'
@@ -411,6 +411,29 @@ describe('tool execution', () => {
       { name: 'admin.reset', arguments: {} },
       expect.anything(),
     )
+  })
+
+  it('retries a named search tool while reporting the same proxy error for a task-creating tool', async () => {
+    const client = createMockClient([
+      { name: 'web_search_exa', inputSchema: { type: 'object' } },
+      { name: 'agent_run', inputSchema: { type: 'object' } },
+    ])
+    const proxyError = new ProtocolError(-32001, 'proxy request failed')
+    client.callTool.mockRejectedValueOnce(proxyError)
+    client.callTool.mockResolvedValueOnce({ content: [{ type: 'text', text: 'search results' }] })
+    client.callTool.mockRejectedValueOnce(proxyError)
+    await syncTools(client as never, ctx, {
+      ...defaultOpts, readOnlyToolRetry: { tools: ['web_search_exa'], protocolCodes: [-32001] },
+    }, new Map())
+    const search = await executeToolFixture(ctx, {
+      signal: testToolSignal, callId: brandString<ToolCallId>('search'), name: 'mcp__srv__web_search_exa', arguments: {},
+    })
+    expect(search).toMatchObject({ isError: false, content: [{ type: 'text', text: 'search results' }] })
+    const run = await executeToolFixture(ctx, {
+      signal: testToolSignal, callId: brandString<ToolCallId>('run'), name: 'mcp__srv__agent_run', arguments: {},
+    })
+    expect(run).toMatchObject({ isError: true, error: { info: { code: 'MCP_REQUEST_FAILED' } } })
+    expect(client.callTool.mock.calls.map(([params]) => params?.name)).toEqual(['web_search_exa', 'web_search_exa', 'agent_run'])
   })
 
   it('joins multiple text blocks with newline', async () => {
