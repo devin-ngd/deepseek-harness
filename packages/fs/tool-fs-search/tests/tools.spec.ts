@@ -348,31 +348,20 @@ describe('config validation', () => {
 })
 
 describe('command construction (plain argv)', () => {
-  it('glob: fixed rg --files argv with the pattern and paired VCS excludes', () => {
-    expect(buildGlobCommand({ pattern: '**/*.ts' })).toEqual([
+  it('glob: all scope builds a plain rg --files command without exclusions', () => {
+    expect(buildGlobCommand({ pattern: '**/*.ts', scope: 'all' })).toEqual([
       '--files',
       '--glob=**/*.ts',
       '--sort=modified',
       '--no-ignore',
       '--hidden',
-      '--glob=!**/.git', '--glob=!**/.git/**',
-      '--glob=!**/.svn', '--glob=!**/.svn/**',
-      '--glob=!**/.hg', '--glob=!**/.hg/**',
-      '--glob=!**/.bzr', '--glob=!**/.bzr/**',
-      '--glob=!**/.jj', '--glob=!**/.jj/**',
-      '--glob=!**/.sl', '--glob=!**/.sl/**',
     ])
   })
 
   it('glob: the search root rides behind -- as a plain element', () => {
-    expect(buildGlobCommand({ pattern: '*.md', path: 'docs dir' })).toEqual(['--files', '--glob=*.md', '--sort=modified', '--no-ignore', '--hidden',
-      '--glob=!**/.git', '--glob=!**/.git/**',
-      '--glob=!**/.svn', '--glob=!**/.svn/**',
-      '--glob=!**/.hg', '--glob=!**/.hg/**',
-      '--glob=!**/.bzr', '--glob=!**/.bzr/**',
-      '--glob=!**/.jj', '--glob=!**/.jj/**',
-      '--glob=!**/.sl', '--glob=!**/.sl/**',
-      '--', 'docs dir'])
+    const argv = buildGlobCommand({ pattern: '*.md', path: 'docs dir' })
+    expect(argv.slice(-2)).toEqual(['--', 'docs dir'])
+    expect(argv).toEqual(expect.arrayContaining(['--glob=!**/.git/', '--glob=!**/.git/**', '--glob=!**/build/', '--glob=!**/build/**']))
   })
 
   it('grep: fixed rg --json argv with the pattern in --regexp= form', () => {
@@ -398,6 +387,20 @@ describe('command construction (plain argv)', () => {
     expect(buildGrepCommand({ pattern: raw })).toEqual(['--json', `--regexp=${raw}`])
     expect(buildGlobCommand({ pattern: raw })[1]).toBe(`--glob=${raw}`)
   })
+})
+
+it('returns confirmed glob paths with a warning for traversal I/O failures', async () => {
+  const { ctx, subprocess } = await setup()
+  const diagnostic = 'rg: ./unreadable: IO error for operation on ./unreadable: denied (os error 5)'
+  subprocess.handler = () => runResult('src/file.ts\n', { exitCode: 2, stderr: { text: diagnostic } })
+  const result = await call(ctx, 'glob', { pattern: '**/*.ts', scope: 'all' })
+  expect(result.isError).toBe(false)
+  expect(result.value).toMatchObject({ paths: ['src/file.ts'], warning: expect.stringContaining(diagnostic) })
+
+  subprocess.handler = () => runResult('', { exitCode: 2, stderr: { text: diagnostic } })
+  const failure = await call(ctx, 'glob', { pattern: '**/*.ts', path: 'unreadable' })
+  expect(failure.error?.info?.code).toBe('SEARCH_FAILED')
+  expect(text(failure)).toContain('Verify that path exists and is readable')
 })
 
 describe('workdir derivation and signal forwarding', () => {
@@ -780,14 +783,7 @@ describe('glob results', () => {
     subprocess.handler = () => runResult('sub/a.ts\n')
     const result = await call(ctx, 'glob', { pattern: '*.ts', path: 'sub' })
     expect(result.isError).toBe(false)
-    expect(subprocess.spawns[0]?.argv).toEqual([rgPath, '--no-config', '--files', '--glob=*.ts', '--sort=modified', '--no-ignore', '--hidden',
-      '--glob=!**/.git', '--glob=!**/.git/**',
-      '--glob=!**/.svn', '--glob=!**/.svn/**',
-      '--glob=!**/.hg', '--glob=!**/.hg/**',
-      '--glob=!**/.bzr', '--glob=!**/.bzr/**',
-      '--glob=!**/.jj', '--glob=!**/.jj/**',
-      '--glob=!**/.sl', '--glob=!**/.sl/**',
-      '--', 'sub'])
+    expect(subprocess.spawns[0]?.argv).toEqual([rgPath, '--no-config', ...buildGlobCommand({ pattern: '*.ts', path: 'sub' })])
   })
 
   it('caps at globMaxResults and saves the FULL sorted list through spillStore', async () => {

@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Use `dsh-tool-fs-search` to give models `glob` file discovery and `grep` content search over a local workspace. Searches need no host `rg` installation or filesystem provider, return workdir-relative results, and include hidden and ignored files while excluding VCS metadata. Configurable caps bound inline output; with an optional spill store, capped results remain fully recoverable. Choose the sibling `dsh-tool-fs` package for reading, writing, or editing files.
+Use `dsh-tool-fs-search` to give models `glob` file discovery and `grep` content search over a local workspace. Searches need no host `rg` installation or filesystem provider and return workdir-relative results. Configurable caps bound inline output. With an optional spill store, capped results remain recoverable. Choose the sibling `dsh-tool-fs` package for reading, writing, or editing files.
 
 ## Table of Contents
 
@@ -47,8 +47,10 @@ A subprocess backend, then the tools; the spill backend is optional and makes ca
 
 | Tool | Arguments | Behavior |
 |---|---|---|
-| `glob` | `pattern`, `path?` | Finds files whose paths match a glob pattern, including hidden and ignored files but excluding VCS metadata; a pattern with no `/` matches basenames at any depth, so `*` matches the whole tree; complete results stay modification-time ordered |
+| `glob` | `pattern`, `path?`, `scope?` | Finds files whose paths match a glob pattern. A pattern without `/` matches basenames at any depth. Results are ordered by modification time. |
 | `grep` | `pattern`, `path?`, `include?` | Searches file contents with a ripgrep regex and returns matches grouped by file as `Line N: <preview>`; omitted or exact empty `include` applies no file filter; otherwise `include` is one positive glob, with whitespace-only values, comma-separated lists, and negated values rejected up front |
+
+`glob({"pattern":"**/*.ts","path":"src"})` uses `scope: "standard"` by default. It skips version-control stores, `node_modules`, `build`, `dist`, `target`, `.venv`, `__pycache__`, `.pytest_cache`, `.mypy_cache`, and `.ruff_cache`. Use `scope: "all"` for those directories. Both scopes include other hidden files, bypass ignore files, and skip links encountered under the search root.
 
 Routine budgets stay out of the model-facing schema: a model that needs surrounding context reads the matched file with `read`, and one that needs later results follows the returned spill locator's retrieval hint.
 
@@ -79,6 +81,8 @@ Node deployments receive the `@vscode/ripgrep` platform package on supported mac
 ### Failures and recovery
 
 Search failures carry the package-owned codes `SEARCH_INVALID_PATTERN` (ripgrep rejected the regex or glob), `SEARCH_FAILED` (a failed launch, inaccessible target, signal kill, or malformed `--json` output), `SEARCH_RAW_OUTPUT_OVERFLOW` (raw output over the cap), and `SEARCH_ABORTED` (cooperative timeout or caller cancellation). Exit 0 is success with results and exit 1 is a successful empty search; model argument mistakes throw `ToolArgsError` with `INVALID_ARGS`.
+
+When `glob` finds some matches and ripgrep reports only traversal I/O errors, it returns those paths with an incomplete-search warning. Invalid glob arguments and patterns include a corrected call example. A missing or unreadable search root still reports a failure.
 
 -----
 

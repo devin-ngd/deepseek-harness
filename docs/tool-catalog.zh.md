@@ -1257,7 +1257,7 @@ pwsh 工具是 Windows 组合中 bash 执行器 seam 的 PowerShell 方言消费
 
 ### `glob`
 
-查找路径匹配 glob 模式的文件（不含目录），包括隐藏文件和被忽略的文件。最多按修改时间顺序返回 100 条路径；更大的结果会从顶层条目中抽样，并报告完整列表的保存位置。
+查找路径匹配 glob 模式的文件。最多按修改时间顺序返回 100 条路径。结果更多时，从顶层条目中抽样，并报告完整列表的保存位置。
 
 ```json
 {
@@ -1270,6 +1270,14 @@ pwsh 工具是 Windows 组合中 bash 执行器 seam 的 PowerShell 方言消费
     "path": {
       "type": "string",
       "description": "Directory to search in. Defaults to the session workspace; a relative path resolves against it."
+    },
+    "scope": {
+      "type": "string",
+      "description": "Standard (default) skips common generated and version-control directories. Use all to include them.",
+      "enum": [
+        "standard",
+        "all"
+      ]
     }
   },
   "required": [

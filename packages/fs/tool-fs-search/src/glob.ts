@@ -14,7 +14,7 @@ import { sep } from 'node:path'
 import { ToolArgsError, defineTool } from '@deepseek-ai/dsh-tools'
 import type { GenericCallView, SearchResultView, ToolResult } from '@deepseek-ai/dsh-tools'
 import type { SpillRef } from '@deepseek-ai/dsh-spill'
-import { runRipgrep, toWorkdirRelative, trySaveFormattedResult } from './search-core.ts'
+import { SearchError, runRipgrep, toWorkdirRelative, trySaveFormattedResult } from './search-core.ts'
 import { globSearchMeta, searchViewFromMeta } from './presentation.ts'
 import { acceptedDirectCallValue } from './direct-call.ts'
 
@@ -25,16 +25,18 @@ import { acceptedDirectCallValue } from './direct-call.ts'
 export const GLOB_MAX_RESULTS = 100
 
 /**
- * Directory names ripgrep must never descend into for a discovery listing: VCS
- * metadata stores. `--no-ignore --hidden` would otherwise surface them in every
- * broad search. Each name is excluded with TWO negated `--glob`s (see
- * {@link buildGlobCommand}): an any-depth directory glob that matches — and
- * prunes — the directory during traversal, and a contents glob that still
- * excludes the internals when the search root itself is at or inside the
- * directory (an explicit `path` of `.git` or `sub/.git`), where the prune glob
- * alone never matches.
+ * VCS metadata directory names skipped by standard discovery.
  */
 export const GLOB_VCS_EXCLUDES: readonly string[] = ['.git', '.svn', '.hg', '.bzr', '.jj', '.sl']
+
+const STANDARD_EXCLUDES = [...GLOB_VCS_EXCLUDES, 'node_modules', 'build', 'dist', 'target', '.venv', '__pycache__', '.pytest_cache', '.mypy_cache', '.ruff_cache']
+const GLOB_USAGE = 'Use glob({"pattern":"**/*.ts","path":"src"}). For ignored directories use "scope":"all". Use "/" in pattern; put the search directory in path.'
+
+interface GlobResult {
+  root: string
+  paths: string[]
+  warning?: string
+}
 
 /** Resolved glob-tool caps — plugin config after defaulting (see `Config` in index.ts). */
 export interface GlobToolCaps {
@@ -58,6 +60,7 @@ export interface GlobToolCaps {
 export interface GlobInput {
   pattern: string
   path?: string
+  scope?: 'standard' | 'all'
 }
 
 /**
@@ -68,10 +71,15 @@ export interface GlobInput {
  * @param args - the schema-validated `glob` arguments.
  * @returns the accepted input, unchanged.
  */
-export function parseGlobArgs(args: { pattern: string; path?: string }): GlobInput {
+export function parseGlobArgs(args: GlobInput): GlobInput {
   if (args.pattern.trim().length === 0) throw new ToolArgsError(['pattern must be a non-empty string'])
-  if (args.path !== undefined && args.path.trim().length === 0) throw new ToolArgsError(['path must be a non-empty string when given'])
-  return { pattern: args.pattern, ...args.path !== undefined ? { path: args.path } : {} }
+  if (/^(?:[a-z]:|[/\\]|\.\.[/\\])/i.test(args.pattern)) {
+    throw new ToolArgsError(['pattern must be a relative file glob'])
+  }
+  if (args.path !== undefined && args.path.trim().length === 0) {
+    throw new ToolArgsError(['path must be a non-empty string when given'])
+  }
+  return args
 }
 
 /**
@@ -80,8 +88,9 @@ export function parseGlobArgs(args: { pattern: string; path?: string }): GlobInp
  * is a plain argv element — no shell layer exists, so no quoting applies; the
  * search root rides behind `--` so a leading-dash path can never be parsed as
  * a flag. `--sort=modified` orders by modification time, `--no-ignore
- * --hidden` searches ignored and hidden files, and
- * {@link GLOB_VCS_EXCLUDES} keeps VCS metadata out. Simple directory prefixes
+ * --hidden` gives both scopes the same matching rules. Standard scope prunes
+ * conventional generated directories, including when explicitly rooted there.
+ * Simple directory prefixes
  * prune unrelated subtrees through directory-name globs without changing the
  * search root, path separators, or symlink handling. The last matching glob
  * wins. A fixed 8 KiB budget bounds added argv bytes; larger additions retain
@@ -91,10 +100,11 @@ export function parseGlobArgs(args: { pattern: string; path?: string }): GlobInp
  * @returns the complete ripgrep argument vector (excluding the binary itself).
  */
 export function buildGlobCommand(input: GlobInput): string[] {
+  const excluded = input.scope === 'all' ? [] : STANDARD_EXCLUDES
   const directories = input.pattern.split('/').slice(0, -1)
   const pruning: string[] = []
   if (input.path === undefined && directories.length > 0
-    && directories.every(part => /^[\w .-]+$/.test(part) && part !== '.' && part !== '..' && !GLOB_VCS_EXCLUDES.includes(part))) {
+    && directories.every(part => /^[\w .-]+$/.test(part) && part !== '.' && part !== '..' && !excluded.includes(part))) {
     // Trailing slashes admit directories only, never files with the same names.
     const directoryGlob = `--glob={${[...new Set(directories)].join(',')}}/`
     if (directoryGlob.length + '--glob=!**'.length + 2 <= 8 * 1024) {
@@ -108,12 +118,9 @@ export function buildGlobCommand(input: GlobInput): string[] {
     '--sort=modified',
     '--no-ignore',
     '--hidden',
-    // Two negated globs per VCS name: the bare form prunes the directory
-    // during traversal; the /** form still excludes the contents when the
-    // search root is AT or INSIDE the directory (where the bare form,
-    // matched against root-prefixed paths, never fires).
-    ...GLOB_VCS_EXCLUDES.flatMap(name => [
-      `--glob=!**/${name}`,
+    // The contents exclusion also covers a search rooted explicitly in the directory.
+    ...excluded.flatMap(name => [
+      `--glob=!**/${name}/`,
       `--glob=!**/${name}/**`,
     ]),
   ]
@@ -254,6 +261,11 @@ function renderGlobPaths(paths: string[], caps: GlobToolCaps, root: string, spil
   return formatGlobOutput(sampleAcrossTopLevel(paths, caps.maxResults, root), paths.length, spillRef)
 }
 
+function renderGlobResult(value: GlobResult, caps: GlobToolCaps, spillRef?: SpillRef): string {
+  const paths = renderGlobPaths(value.paths, caps, value.root, spillRef)
+  return value.warning === undefined ? paths : `${value.warning}\n\n${paths}`
+}
+
 /**
  * The inline page of paths a completed `glob` card shows, computed the SAME way
  * {@link renderGlobPaths} computes its model-facing page so the card and the text
@@ -320,7 +332,7 @@ export function applyGlobTool(ctx: Context, caps: GlobToolCaps): void {
   const overCapDescription = caps.sampleOverCapGlobResults ? 'is sampled across top-level entries' : 'keeps the first paths'
   const tool = defineTool({
     name: 'glob',
-    description: 'Find files, not directories, whose paths match a glob pattern, including hidden and ignored files. '
+    description: 'Find files whose paths match a glob pattern. '
       + `Returns up to ${caps.maxResults} paths in modification-time order; a larger result ${overCapDescription} `
       + 'and reports where the complete list was saved.',
     parameters: {
@@ -331,6 +343,7 @@ export function applyGlobTool(ctx: Context, caps: GlobToolCaps): void {
           + 'A pattern with no "/" matches the basename at any depth, so "*" and "*.ts" both search the whole tree; include a separator to anchor the depth.',
       },
       path: { type: 'string', description: 'Directory to search in. Defaults to the session workspace; a relative path resolves against it.' },
+      scope: { type: 'string', enum: ['standard', 'all'], description: 'Standard (default) skips common generated and version-control directories. Use all to include them.' },
     },
     timeoutMs: caps.timeoutMs,
     // Path listing records no file observation; over-cap spilling runs in model-ordered post-execute.
@@ -342,9 +355,10 @@ export function applyGlobTool(ctx: Context, caps: GlobToolCaps): void {
         properties: {
           root: { type: 'string', required: true },
           paths: { type: 'array', required: true, items: { type: 'string' } },
+          warning: { type: 'string' },
         },
       },
-      render: (_args, value) => [{ type: 'text', text: renderGlobPaths(value.paths, caps, value.root) }],
+      render: (_args, value) => [{ type: 'text', text: renderGlobResult(value, caps) }],
       presentationMeta: (_args, value) => {
         const page = globCardPage(value.paths, caps, value.root)
         return globSearchMeta({ items: page.items, truncated: page.truncated, seen: value.paths.length }, caps.maxMetaBytes)
@@ -352,7 +366,12 @@ export function applyGlobTool(ctx: Context, caps: GlobToolCaps): void {
     },
     async execute(args, exec) {
       const input = parseGlobArgs(args)
-      const run = await runRipgrep(ctx, exec, 'glob', buildGlobCommand(input), caps.rawOutputMaxBytes, caps.graceMs, caps.stderrMaxBytes)
+      const run = await runRipgrep(ctx, exec, 'glob', buildGlobCommand(input), caps.rawOutputMaxBytes, caps.graceMs, caps.stderrMaxBytes, true).catch((error: unknown) => {
+        if (error instanceof SearchError && error.code === 'SEARCH_FAILED') {
+          throw new SearchError(`${error.message}\nVerify that path exists and is readable, or narrow it to a readable directory. ${GLOB_USAGE}`, error.code, { cause: error })
+        }
+        throw error
+      })
       const root = input.path === undefined ? '.' : toWorkdirRelative(input.path, run.workdir)
       if (run.noMatches) return { root, paths: [] }
 
@@ -362,7 +381,14 @@ export function applyGlobTool(ctx: Context, caps: GlobToolCaps): void {
         const displayPath = toWorkdirRelative(line, run.workdir)
         all.push(displayPath)
       }
-      return { root, paths: all }
+      return { root, paths: all, ...run.warning === undefined ? {} : { warning: run.warning } }
+    },
+    finalizeContent(_exec, result) {
+      const code = result.error?.info?.code
+      if (code === 'INVALID_ARGS' || code === 'SEARCH_INVALID_PATTERN') {
+        return [...result.content, { type: 'text', text: `\n${GLOB_USAGE}` }]
+      }
+      return undefined
     },
     presentCall: presentGlobCall,
     presentResult: presentGlobResult,
@@ -371,14 +397,14 @@ export function applyGlobTool(ctx: Context, caps: GlobToolCaps): void {
 
   ctx.on('tools/post-execute', async (exec, result, next) => {
     const decision = await next()
-    const value = acceptedDirectCallValue(ctx, tool, exec, result, decision) as { root: string; paths: string[] } | undefined
+    const value = acceptedDirectCallValue(ctx, tool, exec, result, decision) as GlobResult | undefined
     if (value === undefined) return decision
     const paths = value.paths
     if (paths.length <= caps.maxResults) return decision
     const spillRef = await trySaveFormattedResult(ctx, exec, 'glob-results.txt', paths.join('\n'))
     return {
       kind: 'accept',
-      content: [{ type: 'text', text: renderGlobPaths(paths, caps, value.root, spillRef) }],
+      content: [{ type: 'text', text: renderGlobResult(value, caps, spillRef) }],
       ...decision.additionalContexts !== undefined ? { additionalContexts: decision.additionalContexts } : {},
     }
   })

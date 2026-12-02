@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-使用 `dsh-tool-fs-search` 为模型提供本地工作区中的 `glob` 文件发现与 `grep` 内容搜索。搜索无需在宿主上安装 `rg`，也无需文件系统提供方；结果相对于工作目录，并包含隐藏与忽略文件但排除 VCS 元数据。可配置上限约束内联输出；挂载可选 spill 存储后，达到上限的结果仍可完整恢复。若需读取、写入或编辑文件，请选择同级 `dsh-tool-fs` 包。
+使用 `dsh-tool-fs-search` 为模型提供本地工作区中的 `glob` 文件发现与 `grep` 内容搜索。搜索无需在宿主上安装 `rg`，也无需文件系统提供方，结果相对于工作目录。可配置上限约束内联输出。挂载可选 spill 存储后，达到上限的结果仍可回读。若需读取、写入或编辑文件，请选择同级 `dsh-tool-fs` 包。
 
 ## 目录
 
@@ -47,8 +47,10 @@ kind: "package-reference"
 
 | 工具 | 参数 | 行为 |
 |---|---|---|
-| `glob` | `pattern`、`path?` | 查找路径匹配 glob 模式的文件，包含隐藏与忽略文件但排除 VCS 元数据；不含 `/` 的模式匹配任意深度的基名，因此 `*` 匹配整棵树；完整结果保持按修改时间排序 |
+| `glob` | `pattern`、`path?`、`scope?` | 查找路径匹配 glob 模式的文件。不含 `/` 的模式匹配任意深度的基名。结果按修改时间排序。 |
 | `grep` | `pattern`、`path?`、`include?` | 用 ripgrep 正则搜索文件内容，并按文件分组返回 `Line N: <preview>` 匹配；省略 `include` 或传入空字符串时不限制文件类型；否则 `include` 是一个正向 glob 过滤器，仅含空白的值、逗号分隔列表与否定值会被前置拒绝 |
+
+`glob({"pattern":"**/*.ts","path":"src"})` 默认使用 `scope: "standard"`，跳过版本控制目录、`node_modules`、`build`、`dist`、`target`、`.venv`、`__pycache__`、`.pytest_cache`、`.mypy_cache` 和 `.ruff_cache`。用 `scope: "all"` 搜索这些目录。两档都包含其他隐藏文件，跳过搜索根下遇到的链接，并且不读取忽略规则文件。
 
 常规预算不进入面向模型的 schema：需要周边上下文的模型用 `read` 读取匹配文件，需要后续结果的模型遵循返回的 spill locator 检索提示。
 
@@ -79,6 +81,8 @@ Node 部署在受支持的 macOS、Linux 与 Windows 目标上获得 `@vscode/ri
 ### 失败与恢复
 
 搜索失败携带本包定义的错误码：`SEARCH_INVALID_PATTERN`（ripgrep 拒绝正则或 glob）、`SEARCH_FAILED`（启动失败、目标不可访问、信号终止或 `--json` 输出格式错误）、`SEARCH_RAW_OUTPUT_OVERFLOW`（原始输出超过上限）与 `SEARCH_ABORTED`（协作式超时或调用方取消）。退出 0 表示成功且有结果，退出 1 表示成功的空搜索；模型参数错误抛出 `ToolArgsError`，错误码为 `INVALID_ARGS`。
+
+如果 `glob` 已找到部分匹配，且 ripgrep 只报告路径读取错误，工具会保留这些匹配并提示搜索不完整。参数或模式用错时，错误结果会给出可用调用示例。搜索根不存在或不可读时仍报告失败。
 
 -----
 

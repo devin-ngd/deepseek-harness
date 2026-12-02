@@ -200,11 +200,36 @@ describe('search tools over the real subprocess service + the packaged rg', () =
       expect(text(await call('glob', { pattern: '*', path: '.git' }, agent()))).toBe('No files found')
     })
 
+    it('includes generated directories and VCS files only in all scope', async () => {
+      for (const name of ['build', 'node_modules', '.pytest_cache']) {
+        const nested = join('src', name)
+        await mkdir(join(dir, nested))
+        await writeFile(join(dir, nested, 'generated.ts'), '')
+      }
+      const standard = text(await call('glob', { pattern: '**/*.ts' }, agent()))
+      expect(standard).not.toContain('generated.ts')
+      expect(text(await call('glob', { pattern: '*.ts', path: 'src/build' }, agent()))).toBe('No files found')
+      const all = text(await call('glob', { pattern: '**/*.ts', scope: 'all' }, agent())).split('\n')
+      expect(all).toEqual(expect.arrayContaining([
+        join('.git', 'config.ts'), join('src', 'build', 'generated.ts'),
+        join('src', 'node_modules', 'generated.ts'), join('src', '.pytest_cache', 'generated.ts'),
+      ]))
+    })
+
     it('classifies an invalid glob as SEARCH_INVALID_PATTERN', async () => {
       const result = await call('glob', { pattern: '[' }, agent())
       expect(result.isError).toBe(true)
       expect(result.error).toMatchObject({ info: { name: 'SearchError', code: 'SEARCH_INVALID_PATTERN' } })
+      expect(text(result)).toContain('glob({"pattern":"**/*.ts","path":"src"})')
     })
+
+    it.each([{}, { pattern: ['*.ts'] }, { pattern: 'C:/src/*.ts' }, { pattern: '*.ts', scope: 'everything' }])(
+      'shows usable syntax for invalid arguments %j', async (args) => {
+        const result = await call('glob', args, agent())
+        expect(result.error).toMatchObject({ info: { code: 'INVALID_ARGS' } })
+        expect(text(result)).toContain('glob({"pattern":"**/*.ts","path":"src"})')
+      },
+    )
   })
 
   describe('grep', () => {

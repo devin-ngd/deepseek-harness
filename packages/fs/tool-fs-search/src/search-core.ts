@@ -105,6 +105,8 @@ export interface RipgrepRun {
   noMatches: boolean
   /** The resolved working directory the command ran in (the display-relativization base). */
   workdir: string
+  /** An incomplete traversal whose collected matches remain usable. */
+  warning?: string
 }
 
 /**
@@ -189,6 +191,7 @@ function completeStdout(toolName: string, stdout: SubprocessOutputRead, rawOutpu
  * @param rawOutputMaxBytes - cap on the complete raw stdout the tool will parse.
  * @param graceMs - the seam's terminate-escalation grace period.
  * @param stderrMaxBytes - cap on the retained stderr diagnostic tail.
+ * @param allowPartialIoErrors - retain matches if traversal reports only path I/O errors.
  * @returns the complete stdout, the zero-result flag, and the resolved workdir.
  */
 export async function runRipgrep(
@@ -199,6 +202,7 @@ export async function runRipgrep(
   rawOutputMaxBytes: number,
   graceMs: number,
   stderrMaxBytes: number,
+  allowPartialIoErrors = false,
 ): Promise<RipgrepRun> {
   if (exec.signal.aborted) {
     throw new SearchError(`${toolName} was aborted before completion (tool timeout or caller cancellation)`, 'SEARCH_ABORTED')
@@ -252,6 +256,16 @@ export async function runRipgrep(
     throw new SearchError(`${toolName} search command was killed by signal ${outcome.signal ?? '(unknown)'}`, 'SEARCH_FAILED')
   }
   if (outcome.exitCode !== 0 && outcome.exitCode !== 1) {
+    const diagnostic = stderr.text.trim()
+    if (allowPartialIoErrors && outcome.exitCode === 2 && stdout.text.length > 0 && !stderr.lossy && diagnostic.length > 0
+      && diagnostic.split(/\r?\n/).every(line => /^rg: .*: IO error for operation on /.test(line))) {
+      return {
+        stdout: completeStdout(toolName, stdout, rawOutputMaxBytes),
+        noMatches: false,
+        workdir,
+        warning: `Search incomplete. Some paths could not be searched; the paths below are confirmed matches.\n${diagnostic}`,
+      }
+    }
     throw classifyRunFailure(toolName, outcome.exitCode, stderr.text, stderr.lossy)
   }
   const text = completeStdout(toolName, stdout, rawOutputMaxBytes)
