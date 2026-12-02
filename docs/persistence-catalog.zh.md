@@ -47,7 +47,7 @@
 | `event:hook/result` | event | `e75916628f3f10c2d50658bd143052a46285fbf1a9a700ba54947614603d26b4` | [`{ type: "hook/result" }`](#persistence-type-sha256-e75916628f3f10c2d50658bd143052a46285fbf1a9a700ba54947614603d26b4) |
 | `event:image/offload` | event | `b222069eea2d768065161c1147b1f2c78c1b54328c84b3586ae5c8f91b8ed35e` | [`{ type: "image/offload" }`](#persistence-type-sha256-b222069eea2d768065161c1147b1f2c78c1b54328c84b3586ae5c8f91b8ed35e) |
 | `event:job/registered` | event | `f5520c1d261ca86ea03735799c311a0a9ede8babb588cf0a65422576d2ee0ad1` | [`{ type: "job/registered" }`](#persistence-type-sha256-f5520c1d261ca86ea03735799c311a0a9ede8babb588cf0a65422576d2ee0ad1) |
-| `event:job/settled` | event | `edd37b1e4974af648633014435572089b1e8fb71910468a0767a7e28fdd22abf` | [`{ type: "job/settled" }`](#persistence-type-sha256-edd37b1e4974af648633014435572089b1e8fb71910468a0767a7e28fdd22abf) |
+| `event:job/settled` | event | `7f0bd9abfe56524c9376ac4aa44b8ac681ce1f38360ea3db94ac6a0c463ca0dc` | [`{ type: "job/settled" }`](#persistence-type-sha256-7f0bd9abfe56524c9376ac4aa44b8ac681ce1f38360ea3db94ac6a0c463ca0dc) |
 | `event:llm/retry` | event | `525254db03b1d1e6b74cf55aced52817568331ac1f96c0818728910b6692e336` | [`{ type: "llm/retry" }`](#persistence-type-sha256-525254db03b1d1e6b74cf55aced52817568331ac1f96c0818728910b6692e336) |
 | `event:llm/retry-started` | event | `48e5c9861f16ac07e78cb7b5ae9dabdf7bb85c58baed5a51b4ad275050ea58e3` | [`{ type: "llm/retry-started" }`](#persistence-type-sha256-48e5c9861f16ac07e78cb7b5ae9dabdf7bb85c58baed5a51b4ad275050ea58e3) |
 | `event:model/selection` | event | `35203ba7ad5ef6f97d556b85df20ae98f04f09c65748cecdf8eefdb8b6405ffc` | [`{ type: "model/selection" }`](#persistence-type-sha256-35203ba7ad5ef6f97d556b85df20ae98f04f09c65748cecdf8eefdb8b6405ffc) |
@@ -651,7 +651,7 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 'job/registered': JobRegisteredData
 ```
 
-来源：[`packages/jobs/jobs/src/types.ts:59`](../packages/jobs/jobs/src/types.ts)
+来源：[`packages/jobs/jobs/src/types.ts:61`](../packages/jobs/jobs/src/types.ts)
 
 <a id="jobsettled--log-only"></a>
 
@@ -665,7 +665,7 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 'job/settled': JobSettledData
 ```
 
-来源：[`packages/jobs/jobs/src/types.ts:64`](../packages/jobs/jobs/src/types.ts)
+来源：[`packages/jobs/jobs/src/types.ts:66`](../packages/jobs/jobs/src/types.ts)
 
 ### `llm/*`
 
@@ -3994,7 +3994,7 @@ SHA-256: `e3056e0dda3a379e895386e368c3ce42131460ea65e410e1d091cca98a347305`
 
 SHA-256: `750a2b129d67704df675c06823c20c80b65cbae89d5aaa914fd5a72e3df395b5`
 
-来源：[`packages/jobs/jobs/src/types.ts:253`](../packages/jobs/jobs/src/types.ts)
+来源：[`packages/jobs/jobs/src/types.ts:255`](../packages/jobs/jobs/src/types.ts)
 
 以下类型之一：
 
@@ -4002,7 +4002,7 @@ SHA-256: `750a2b129d67704df675c06823c20c80b65cbae89d5aaa914fd5a72e3df395b5`
 - `"producer"`
 - `"teardown"`
 
-<a id="persistence-type-sha256-611d82d2dc50df706cf08a0fc04bc8eaf78083391fe6f10313de943e615dd2da"></a>
+<a id="persistence-type-sha256-f522c5357101e1cfa0439fe0f82fca5e848bdc15da53c5db9f2750bc504a7031"></a>
 
 <a id="persistence-type-jobsettleddata"></a>
 
@@ -4010,7 +4010,7 @@ SHA-256: `750a2b129d67704df675c06823c20c80b65cbae89d5aaa914fd5a72e3df395b5`
 
 ### `JobSettledData`
 
-SHA-256: `611d82d2dc50df706cf08a0fc04bc8eaf78083391fe6f10313de943e615dd2da`
+SHA-256: `f522c5357101e1cfa0439fe0f82fca5e848bdc15da53c5db9f2750bc504a7031`
 
 来源：[`packages/jobs/jobs/src/types.ts:40`](../packages/jobs/jobs/src/types.ts)
 
@@ -4018,6 +4018,7 @@ SHA-256: `611d82d2dc50df706cf08a0fc04bc8eaf78083391fe6f10313de943e615dd2da`
 |---|---|---|
 | `cause` | 必需 | [`JobSettleCause`](#persistence-type-sha256-750a2b129d67704df675c06823c20c80b65cbae89d5aaa914fd5a72e3df395b5) |
 | `detail` | 可选 | `string` |
+| `exitCode` | 可选 | `number` |
 | `finishedAt` | 必需 | `number` |
 | `jobId` | 必需 | `string` |
 | `kind` | 必需 | `string` |
@@ -8866,17 +8867,17 @@ SHA-256: `f5520c1d261ca86ea03735799c311a0a9ede8babb588cf0a65422576d2ee0ad1`
 | `time` | 必需 | `number` |
 | `type` | 必需 | `"job/registered"` |
 
-<a id="persistence-type-sha256-edd37b1e4974af648633014435572089b1e8fb71910468a0767a7e28fdd22abf"></a>
+<a id="persistence-type-sha256-7f0bd9abfe56524c9376ac4aa44b8ac681ce1f38360ea3db94ac6a0c463ca0dc"></a>
 
 <a id="persistence-type-eventjobsettled"></a>
 
 ### `{ type: "job/settled" }`
 
-SHA-256: `edd37b1e4974af648633014435572089b1e8fb71910468a0767a7e28fdd22abf`
+SHA-256: `7f0bd9abfe56524c9376ac4aa44b8ac681ce1f38360ea3db94ac6a0c463ca0dc`
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
-| `data` | 必需 | [`JobSettledData`](#persistence-type-sha256-611d82d2dc50df706cf08a0fc04bc8eaf78083391fe6f10313de943e615dd2da) |
+| `data` | 必需 | [`JobSettledData`](#persistence-type-sha256-f522c5357101e1cfa0439fe0f82fca5e848bdc15da53c5db9f2750bc504a7031) |
 | `ignorable` | 可选 | `true` |
 | `seq` | 必需 | `number` |
 | `time` | 必需 | `number` |

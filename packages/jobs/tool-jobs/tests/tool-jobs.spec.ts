@@ -10,7 +10,7 @@ import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
-import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import { Session, type SessionEvent } from '@deepseek-ai/dsh-session'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { bindScopeParent, createScope, scopeOf } from '@deepseek-ai/dsh-scope'
 import type { JobId } from '@deepseek-ai/dsh-jobs'
@@ -82,7 +82,7 @@ interface FakeDelivery {
  * A fake agent with the shared agent/session identity, registered in
  * `ctx.agents` with a dedicated lifecycle scope.
  */
-async function fakeAgent(ctx: Context, sessionId: string, delivery: FakeDelivery = {}): Promise<Agent> {
+async function fakeAgent(ctx: Context, sessionId: string, delivery: FakeDelivery = {}, session?: Session): Promise<Agent> {
   const scopeFiber = ctx.plugin(() => {})
   const id = brandString<SessionId>(sessionId)
   const agent = {
@@ -91,10 +91,10 @@ async function fakeAgent(ctx: Context, sessionId: string, delivery: FakeDelivery
     inject: delivery.inject ?? (() => {}),
     followup: delivery.followup ?? (() => {}),
     status: delivery.status ?? 'running',
-    session: { id, header: { version: 0, id, createdAt: 0 } },
+    session: session ?? { id, header: { version: 0, id, createdAt: 0 } },
   } as unknown as Agent
   // Session projections fold the fake Session when a test logs a notice into it.
-  Object.assign(agent.session, { inheritedEventCount: 0, snapshotEvents: () => [] })
+  if (session === undefined) Object.assign(agent.session, { inheritedEventCount: 0, snapshotEvents: () => [] })
   const nextStep: ReturnType<typeof createUserMessage>[] = []
   Object.assign(agent, { inbox: { nextStep, nextTurn: [], remove: delivery.remove ?? (() => true) } })
   fakeInboxes.set(agent, nextStep)
@@ -580,6 +580,52 @@ describe('job_output', () => {
     expect(await call(ctx, 'job_output', { job_id: 'bash-99', wait: true, timeout_ms: 0 })).toMatchObject({
       isError: true,
       error: { info: { name: 'ToolArgsError', code: 'INVALID_ARGS' } },
+    })
+  })
+
+  it.each([
+    { status: 'completed', exitCode: 0 },
+    { status: 'completed', exitCode: 7 },
+    { status: 'killed' },
+  ] satisfies JobOutcome[])('reads the terminal result after replacing the live registry ($status $exitCode)', async (outcome) => {
+    const original = await setup()
+    const session = Session.create(brandString<SessionId>('recorded-owner'))
+    const owner = await fakeAgent(original.ctx, session.id, {}, session)
+    const job = producer({ owner: owner.id })
+    original.ctx.jobs.start(job.spec)
+    const id = startedId(original.ctx, 'bash-1')
+    job.settle(outcome)
+    const args = { job_id: id, wait: true }
+    const wanted = { id, status: outcome.status, ...outcome.exitCode === undefined ? {} : { exitCode: outcome.exitCode } }
+    expect(await call(original.ctx, 'job_output', args, owner)).toMatchObject({ isError: false, value: { job: wanted } })
+
+    const restored = Session.create(session.id, session.snapshotEvents(), session.header, session.inheritedEventCount)
+    const reopened = await setup()
+    const caller = await fakeAgent(reopened.ctx, restored.id, {}, restored)
+    const read = await call(reopened.ctx, 'job_output', args, caller)
+    expect(read).toMatchObject({ isError: false, value: { job: wanted } })
+    expect(text(read)).toContain('Its output is no longer retained')
+    expect(await call(reopened.ctx, 'job_kill', { job_id: id }, caller)).toMatchObject({
+      isError: false, value: { outcome: 'already-finished', job: wanted },
+    })
+  })
+
+  it('reports unknown outcomes and respects the original owner in copied history', async () => {
+    const { ctx } = await setup()
+    const session = Session.create(brandString<SessionId>('history-owner'))
+    const id = brandString<JobId>('bash-deadbeefdeadbeef')
+    const event = { jobId: id, owner: session.id, kind: 'bash', label: 'owned', startedAt: 1 }
+    session.append('job/registered', event)
+    const owner = await fakeAgent(ctx, session.id, {}, session)
+    expect(await call(ctx, 'job_output', { job_id: id }, owner)).toMatchObject({
+      isError: true, error: { info: { code: 'JOB_OUTCOME_UNKNOWN' } },
+    })
+
+    const foreign = Session.create(brandString<SessionId>('other-owner'))
+    foreign.append('job/settled', { ...event, finishedAt: 2, status: 'completed', cause: 'producer', producerReported: true })
+    const other = await fakeAgent(ctx, foreign.id, {}, foreign)
+    expect(await call(ctx, 'job_output', { job_id: id }, other)).toMatchObject({
+      isError: true, error: { info: { code: 'JOB_NOT_FOUND' } },
     })
   })
 })

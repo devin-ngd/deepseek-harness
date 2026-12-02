@@ -1,0 +1,28 @@
+# Bilingual-pair consistency record for 2026-12-02-job-settled-exit-code.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/persistence-changes/2026-12-02-job-settled-exit-code.md
+/:
+  en: 3d5a424ae7d7e46b
+  zh: c22a8e4a62d8cc1a
+/2026-12-02-job-settled-exit-code:
+  en: c6d8aa27cf613727
+  zh: a9cc104f992b5a08
+/2026-12-02-job-settled-exit-code/summary:
+  en: 93c1f7dcf41faff0
+  zh: f8657932eb9ef560
+/2026-12-02-job-settled-exit-code/table-of-contents:
+  en: 6cf314a069ceb451
+  zh: 9adff678e9ecab3b
+/2026-12-02-job-settled-exit-code/declaration:
+  en: 6907136f28e48c90
+  zh: 02f8298485f3d8e7
+/2026-12-02-job-settled-exit-code/compatibility:
+  en: 9918125a975bcb59
+  zh: 95bf3cd74f54bf05
+/2026-12-02-job-settled-exit-code/verification:
+  en: 03d03b68bf547e80
+  zh: 1014b6d59d0197f0
+/2026-12-02-job-settled-exit-code/dev-note:
+  en: b75c8458928b72b9
+  zh: 003ba4e17b4b5269

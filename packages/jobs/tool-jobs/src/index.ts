@@ -24,6 +24,7 @@ import type {} from '@deepseek-ai/dsh-agent'
 import { publicJob, renderModelDelta, statusLine } from './render.ts'
 import type { PublicJobSnapshot } from './render.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import { readMissingJob } from './history.ts'
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
     'tool-jobs': { kind: 'tool-jobs' } & ContextFormed
@@ -90,6 +91,7 @@ const PUBLIC_JOB_SCHEMA = {
     detail: { type: 'string' },
     startedAt: { type: 'integer', required: true },
     finishedAt: { type: 'integer' },
+    exitCode: { type: 'integer' },
   },
 } as const
 
@@ -538,6 +540,9 @@ export function apply(ctx: Context, config: Config): void {
           body.job.detail = body.job.detail === undefined ? releasedBy : `${body.job.detail}; ${releasedBy}`
         }
         return body
+      } catch (error) {
+        const job = await readMissingJob(agent, id, exec.signal, error)
+        return { job, text: 'This job has a recorded terminal status. Its output is no longer retained.' }
       } finally {
         endReleasedRead?.()
       }
@@ -595,19 +600,24 @@ export function apply(ctx: Context, config: Config): void {
           : `requested cancellation of job ${value.job.id}`,
       }],
     },
-    execute(args, exec) {
+    async execute(args, exec) {
       const id = validateJobId(args.job_id)
       const jobs = ctx.jobs
-      const result = jobs.kill(id, exec.agent?.id, args.reason)
+      let result: ReturnType<typeof jobs.kill>
+      try {
+        result = jobs.kill(id, exec.agent?.id, args.reason)
+      } catch (error) {
+        return { outcome: 'already-finished' as const, job: await readMissingJob(exec.agent, id, exec.signal, error) }
+      }
       // The model's own kill is its delivery: the settlement notice would only
       // repeat what this tool result already said.
       if (result === 'requested') killedByModel.add(id)
       // A projection describes current state without consuming pending output.
       const job = publicJob(jobs.get(id, exec.agent?.id))
-      return Promise.resolve({
+      return {
         outcome: result === 'already-finished' ? 'already-finished' as const : 'cancellation-requested' as const,
         job,
-      })
+      }
     },
     presentCall: args => presentJobCall(`Kill background job ${args.job_id}`, 'execute', args.job_id),
   }))

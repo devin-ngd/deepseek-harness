@@ -459,7 +459,7 @@ export class LocalJobRegistry extends JobRegistry {
   /** Publish committed facts before live subscribers or completion waiters react. */
   private recordSessionEvent(
     job: TrackedJob,
-    settlement?: Pick<JobSettledData, 'finishedAt' | 'status' | 'cause' | 'producerReported' | 'detail'>,
+    settlement?: Pick<JobSettledData, 'finishedAt' | 'status' | 'cause' | 'producerReported' | 'detail' | 'exitCode'>,
   ): void {
     const owner = job.owner
     if (owner === undefined) return
@@ -637,6 +637,7 @@ export class LocalJobRegistry extends JobRegistry {
     this.recordSessionEvent(job, {
       finishedAt: job.finishedAt, status: outcome.status, cause, producerReported,
       ...job.detail !== undefined ? { detail: job.detail } : {},
+      ...job.exitCode !== undefined ? { exitCode: job.exitCode } : {},
     })
     // Settlement ends the stream: trim to the settled cap before any observer
     // reads the terminal projection, but never below the bytes the model

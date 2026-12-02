@@ -9,8 +9,8 @@
   en: 1387c4505dde2faf
   zh: 48570fa1c13d6910
 /session-persistence-event-catalog/persistence-type-fingerprints:
-  en: bb97120e1132d5f9
-  zh: 8e0f79ceae3db4a6
+  en: 9779fe4730031836
+  zh: 8f7ab5f30ec5b7f0
 /session-persistence-event-catalog/event-envelope:
   en: 5cae0233560db4d6
   zh: c8f5efc48be52095
@@ -123,11 +123,11 @@
   en: 941358a5fef6a5b4
   zh: 941358a5fef6a5b4
 /session-persistence-event-catalog/events/job/job-registered-log-only:
-  en: 37ab7f962b199555
-  zh: af05a3274adbe530
+  en: 9bc39178c96d5299
+  zh: d6111271de612006
 /session-persistence-event-catalog/events/job/job-settled-log-only:
-  en: dde416e1c0d32dfb
-  zh: fa08197cad8acb9d
+  en: ea26934b0ef807b0
+  zh: 3083ab90282177e2
 /session-persistence-event-catalog/events/llm:
   en: 8a5c09e48ec0a6ae
   zh: 8a5c09e48ec0a6ae
@@ -1134,11 +1134,11 @@
   en: f604eebb973fe2cf
   zh: 0c0aba1e17ecf66e
 /session-persistence-event-catalog/resolved-persistence-types/jobsettlecause:
-  en: 3f193f1c8bbae065
-  zh: b8c828959d28480d
+  en: 3e5c729356acecb8
+  zh: bcc8af44f9477596
 /session-persistence-event-catalog/resolved-persistence-types/jobsettleddata:
-  en: fc8caf270a7581f7
-  zh: b467e1d4191106eb
+  en: eb5c1d7c11674829
+  zh: 361a603e3bac360e
 /session-persistence-event-catalog/resolved-persistence-types/jobtoolcall:
   en: 7ffee3cc96604a88
   zh: 026abfab0e46c21a
@@ -2124,11 +2124,11 @@
   en: bf512693267d4262
   zh: 805710898b4e913a
 /session-persistence-event-catalog/resolved-persistence-types/type-job-registered:
-  en: 734d3bb283cc6f66
-  zh: 75bcb55f71673e34
+  en: 813a081174c325cc
+  zh: eae1e5058b09468a
 /session-persistence-event-catalog/resolved-persistence-types/type-job-settled:
-  en: 742c3a1543414ecb
-  zh: e256fb92d72b8184
+  en: 08708809fb3d1b44
+  zh: df3ce50faff5ef35
 /session-persistence-event-catalog/resolved-persistence-types/type-llm-retry:
   en: 6d026baeac30a0f1
   zh: 55131683e3d5ed27

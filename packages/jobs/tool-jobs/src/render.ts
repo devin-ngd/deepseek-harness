@@ -18,6 +18,8 @@ export interface PublicJobSnapshot {
   detail?: string
   startedAt: number
   finishedAt?: number
+  /** Exit code supplied by the producer for a finished process. */
+  exitCode?: number
 }
 
 /**
@@ -35,7 +37,7 @@ export function jobDetail(job: Pick<JobView, 'progress' | 'detail'>): string | u
  * @param job - the registry projection.
  * @returns the model-safe projection.
  */
-export function publicJob(job: JobView): PublicJobSnapshot {
+export function publicJob(job: Pick<JobView, 'id' | 'kind' | 'label' | 'status' | 'progress' | 'detail' | 'startedAt' | 'finishedAt' | 'exitCode'>): PublicJobSnapshot {
   const detail = jobDetail(job)
   return {
     id: job.id,
@@ -45,6 +47,7 @@ export function publicJob(job: JobView): PublicJobSnapshot {
     ...detail !== undefined ? { detail } : {},
     startedAt: job.startedAt,
     ...job.finishedAt !== undefined ? { finishedAt: job.finishedAt } : {},
+    ...job.exitCode !== undefined ? { exitCode: job.exitCode } : {},
   }
 }
 
@@ -53,10 +56,11 @@ export function publicJob(job: JobView): PublicJobSnapshot {
  * @param snapshot - job state to render.
  * @returns a bracketed status line.
  */
-export function statusLine(snapshot: Pick<PublicJobSnapshot, 'status' | 'detail'>): string {
-  return snapshot.detail !== undefined
-    ? `[status: ${snapshot.status}, ${snapshot.detail}]`
-    : `[status: ${snapshot.status}]`
+export function statusLine(snapshot: Pick<PublicJobSnapshot, 'status' | 'detail' | 'exitCode'>): string {
+  const exit = snapshot.exitCode === undefined ? undefined : `exit code: ${snapshot.exitCode}`
+  const details = [snapshot.detail, exit !== undefined && !snapshot.detail?.includes(exit) ? exit : undefined]
+    .filter(detail => detail !== undefined)
+  return `[status: ${[snapshot.status, ...details].join(', ')}]`
 }
 
 /**

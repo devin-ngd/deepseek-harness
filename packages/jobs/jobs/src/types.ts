@@ -48,6 +48,8 @@ export interface JobSettledData extends JobRegisteredData {
   readonly producerReported: boolean
   /** Terminal reason, including a recorded kill reason when applicable. */
   readonly detail?: string
+  /** Exit code when the producer recorded a process result. */
+  readonly exitCode?: number
 }
 
 declare module '@deepseek-ai/dsh-session/types' {

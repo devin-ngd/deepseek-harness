@@ -7,6 +7,7 @@ import { HarnessError } from '@deepseek-ai/dsh-error'
  * - `JOB_CONTROLLER_UNAVAILABLE` — the jobs service is composed but no attached job controller serves the
  *   job's owner. A call whose composition lacks the jobs service itself throws `ToolContextUnavailableError`.
  * - `JOB_NOT_FOUND` — the job id names no listed job.
+ * - `JOB_OUTCOME_UNKNOWN` — the Session recorded the job's start but has no terminal record.
  * - `JOB_FOREIGN_SESSION` — the job belongs to another Session.
  * - `JOB_OWNER_NOT_LIVE` — the owning Agent is no longer live.
  * - `JOB_OWNER_REGISTRY_UNAVAILABLE` — a job names an owner, but the composition has no Agent registry to resolve it.
@@ -15,6 +16,7 @@ import { HarnessError } from '@deepseek-ai/dsh-error'
 export const JOB_ERROR_CODES = [
   'JOB_CONTROLLER_UNAVAILABLE',
   'JOB_NOT_FOUND',
+  'JOB_OUTCOME_UNKNOWN',
   'JOB_FOREIGN_SESSION',
   'JOB_OWNER_NOT_LIVE',
   'JOB_OWNER_REGISTRY_UNAVAILABLE',

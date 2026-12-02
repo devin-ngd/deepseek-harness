@@ -35,6 +35,8 @@ kind: "package-reference"
 
 三个工具依次返回 `{ text, job }`、`PublicJobSnapshot[]` 与 `{ outcome: 'cancellation-requested' | 'already-finished', job }`。公共快照携带 id、kind、label、带实时进度行或终态 detail 的状态，以及开始／结束时间，并省略归属与环偏移。三个工具都通过通用 UI 卡片渲染：output 和 list 用 `read`，kill 用 `execute`。
 
+活动作业记录移除后，`job_output` 和 `job_kill` 仍可在原会话通过 ID 读取已记录的终态。生产方记录了退出码时，快照会包含该值。历史终态无法恢复进程输出。只有启动记录时返回 `JOB_OUTCOME_UNKNOWN`，重新运行前应核对作业的实际影响。
+
 `job_list` 选择与同批并行安全调用并发调度，因为它读取的是状态快照。`job_output` 仍按独占方式执行，因为每次读取都会消费流游标和一次性的结果投递；`job_kill` 仍按独占方式执行，因为它会请求取消。
 
 ### 完成通知

@@ -35,6 +35,8 @@ Load this plugin in any composition where the agent should start, observe, and s
 
 The three tools return `{ text, job }`, `PublicJobSnapshot[]`, and `{ outcome: 'cancellation-requested' | 'already-finished', job }` respectively. A public snapshot carries id, kind, label, status with the live progress line or the terminal detail, and start/finish times, and omits ownership and ring offsets. All three render through generic UI cards: `read` for output and list, `execute` for kill.
 
+When the live job is gone, `job_output` and `job_kill` can read its recorded terminal status by ID in the original Session. The snapshot includes the exit code when the producer recorded one. Historical status does not recover process output. A recorded start with no terminal record reports `JOB_OUTCOME_UNKNOWN`. Check the effect before rerunning the job.
+
 `job_list` opts into concurrent scheduling with sibling parallel-safe calls because it reads a status snapshot. `job_output` stays exclusive because each read consumes the stream cursor and the one-time result delivery, and `job_kill` stays exclusive because it requests cancellation.
 
 ### Completion notices
