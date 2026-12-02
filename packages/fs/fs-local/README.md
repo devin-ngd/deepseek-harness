@@ -88,6 +88,8 @@ The backend builds on three ideas:
 
 Each write probes the target, enforces the optional guard (`createIfAbsent` or `replaceIfVersion`), captures a bounded `before` diff basis when both sides are small enough, stages the new content next to the target, fsyncs, and publishes atomically. Guarded creation uses a hard-link publication that never replaces a concurrent creator, rejecting it with `FS_NOT_OBSERVED` instead.
 
+A failed Windows replacement reports the Win32 code and checks the current file against the observed version. A missing or changed target reports `FS_STALE_VERSION`. Read the current file before deciding whether to repeat the edit.
+
 ### Edit path
 
 Each edit probes, verifies the version guard before literal matching (so stale edits report `FS_STALE_VERSION`, never a misleading no-match), reads the file, applies the literal replacement with LF normalization, restores the file's dominant line-ending style, and republishes — all inside the per-target lock.

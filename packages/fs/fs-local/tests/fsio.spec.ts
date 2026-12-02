@@ -824,6 +824,31 @@ describe('writeFileAtomic — temp-file safety', () => {
     expect((await readdir(dir)).filter(name => name.includes('.tmp'))).toEqual([])
   })
 
+  it.each([false, true])('reports the Win32 replacement code and detects whether the target changed (%s)', async (changed) => {
+    const file = join(dir, 'observed.txt')
+    await writeFile(file, 'old')
+    const observed = (await probe(file))!
+    const native = Object.assign(new Error('native failure'), { code: 'EIO', win32Code: 1175 })
+    const replaceFile = vi.fn(async () => {
+      if (changed) await writeFile(file, 'another writer')
+      throw native
+    })
+
+    const pending = writeFileAtomic(file, 'ours', observed.mode, undefined, {
+      platform: 'win32',
+      copyFileDacl: async () => {},
+      replaceFile,
+    }, { originalVersion: observed.version })
+    await expect(pending).rejects.toMatchObject({
+      code: changed ? 'FS_STALE_VERSION' : 'FS_IO_ERROR',
+      cause: native,
+    })
+    await expect(pending).rejects.toThrow('ReplaceFileW (Win32 1175)')
+    expect(replaceFile).toHaveBeenCalledTimes(1)
+    expect(await readFile(file, 'utf8')).toBe(changed ? 'another writer' : 'old')
+    expect(await readdir(dir)).toEqual(['observed.txt'])
+  })
+
   it('maps a non-collision guarded-create publication failure and cleans staging', async () => {
     const file = join(dir, 'a.txt')
     const denied = Object.assign(new Error('link denied'), { code: 'EACCES' })

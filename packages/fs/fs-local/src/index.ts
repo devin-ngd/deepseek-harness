@@ -234,7 +234,7 @@ export class LocalFileSystem extends FileSystem {
         ? await readTextForDiff(target.targetKey, this.config.diffBasisMaxBytes, signal)
         : null
       await writeFileAtomic(target.targetKey, content, existing?.mode, signal, this.internals,
-        { displayPath: target.displayPath, createIfAbsent: expected?.kind === 'createIfAbsent' })
+        { displayPath: target.displayPath, createIfAbsent: expected?.kind === 'createIfAbsent', originalVersion: existing?.version })
       const after = await probe(target.targetKey)
       return {
         operation: existing ? 'update' : 'create',
@@ -271,7 +271,8 @@ export class LocalFileSystem extends FileSystem {
       const original = await readForEdit(target.targetKey, target.displayPath, signal)
       const edited = applyLiteralEdit(original.content, edit.oldString, edit.newString, edit.replaceAll, target.displayPath)
       const content = restoreLineEndings(edited.content, original.lineEndings)
-      await writeFileAtomic(target.targetKey, content, existing.mode, signal, this.internals, { displayPath: target.displayPath })
+      await writeFileAtomic(target.targetKey, content, existing.mode, signal, this.internals,
+        { displayPath: target.displayPath, originalVersion: existing.version })
 
       const after = await probe(target.targetKey)
       return {
@@ -292,7 +293,7 @@ export class LocalFileSystem extends FileSystem {
       const original = await readForEdit(target.targetKey, target.displayPath, signal)
       const after = this.patchContent(target, original.content, hunks)
       await writeFileAtomic(target.targetKey, restoreLineEndings(after, original.lineEndings), existing.mode, signal, this.internals,
-        { displayPath: target.displayPath })
+        { displayPath: target.displayPath, originalVersion: existing.version })
       return { version: this.versionAfterWrite(await probe(target.targetKey), target), before: original.content, after }
     })
   }
@@ -329,6 +330,7 @@ export class LocalFileSystem extends FileSystem {
         displayPath: destination.displayPath,
         createIfAbsent: options.expectedDestination?.kind === 'createIfAbsent',
         existingDestination: existing !== null,
+        originalVersion: existing?.version,
       })
       const outcome: FsWriteOutcome = {
         operation: existing ? 'update' : 'create',

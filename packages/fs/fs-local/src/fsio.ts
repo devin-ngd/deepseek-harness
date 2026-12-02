@@ -585,6 +585,29 @@ function writeIoError(path: string, error: unknown): unknown {
   return error
 }
 
+async function throwWindowsReplacementFailure(
+  error: Error, win32Code: number, absolutePath: string, displayPath: string, originalVersion: FsVersion | undefined,
+): Promise<never> {
+  const operation = `cannot replace "${displayPath}": ReplaceFileW (Win32 ${win32Code})`
+  if (originalVersion !== undefined) {
+    let current: Awaited<ReturnType<typeof probeNoFollow>>
+    try {
+      current = await probeNoFollow(absolutePath)
+    } catch {
+      throw new FsError(`${operation}. The current file could not be checked. Read it before retrying.`, 'FS_IO_ERROR', { cause: error })
+    }
+    if (current?.type !== 'file' || current.version !== originalVersion) {
+      throw new FsError(`${operation}. The target changed or disappeared. Read the current file before editing again.`, 'FS_STALE_VERSION', { cause: error })
+    }
+  }
+  const hint = win32Code === 1175
+    ? 'Windows could not remove the file being replaced. Read the file and check whether another process is using it before retrying.'
+    : win32Code === 32
+      ? 'Windows reported a sharing violation. Read the target again after the file is released.'
+      : 'Read the current file before retrying.'
+  throw new FsError(`${operation}. ${hint}`, isPermissionError(error) ? 'FS_PERMISSION_DENIED' : 'FS_IO_ERROR', { cause: error })
+}
+
 /**
  * Atomically replace a file through a private, synced staging file in the same directory.
  * POSIX protects the staging directory and file with `0o700` and `0o600`. A new Windows file
@@ -600,7 +623,8 @@ function writeIoError(path: string, error: unknown): unknown {
  * `createIfAbsent` publishes with a hard-link no-replace primitive, so a concurrent creator's
  * file is preserved and this write is rejected with `FS_NOT_OBSERVED`; `existingDestination`
  * states whether Windows must preserve destination security and defaults to mode presence,
- * while moves pass destination presence separately from the source mode.
+ * while moves pass destination presence separately from the source mode. `originalVersion`
+ * lets a failed Windows replacement report a change to the observed target.
  */
 export async function writeFileAtomic(
   absolutePath: string,
@@ -608,7 +632,7 @@ export async function writeFileAtomic(
   mode: number | undefined,
   signal: AbortSignal | undefined,
   internals: FsIoInternals = {},
-  options: { displayPath?: string; createIfAbsent?: boolean; existingDestination?: boolean } = {},
+  options: { displayPath?: string; createIfAbsent?: boolean; existingDestination?: boolean; originalVersion?: FsVersion | undefined } = {},
 ): Promise<void> {
   const displayPath = options.displayPath ?? absolutePath
   const existingDestination = options.existingDestination ?? mode !== undefined
@@ -659,6 +683,9 @@ export async function writeFileAtomic(
       try {
         await replaceFile(absolutePath, tempPath)
       } catch (error: unknown) {
+        if (error instanceof Error && 'win32Code' in error && typeof error.win32Code === 'number' && !isENOENT(error)) {
+          await throwWindowsReplacementFailure(error, error.win32Code, absolutePath, displayPath, options.originalVersion)
+        }
         // If the observed target disappears during staging, the protected DACL
         // already copied to the temp remains authoritative for recreation.
         if (!isENOENT(error)) throw error
