@@ -7,7 +7,13 @@ import { randomUUID, randomBytes } from 'node:crypto'
 import { DeviceBindingOwner, type DeviceBindingPolicy } from './device-binding.ts'
 import { CredentialDeviceBindingStorage } from './device-binding-storage.ts'
 import { DeviceBindingProfileProvider, deviceProfileSessionPorts } from './device-binding-profile.ts'
-import { DeviceBindingDesktopRelay } from './device-binding-relay.ts'
+import { DeviceBindingDesktopRelay, type DeviceInteractionPoll } from './device-binding-relay.ts'
+import { DevicePushRegistration } from './device-push-registration.ts'
+import { DevicePushSender } from './device-push-sender.ts'
+import { DeviceNotifier } from './device-notifier.ts'
+import { DeviceInteractionAccess } from './device-interaction.ts'
+import { DeviceInteractionConsent } from './device-interaction-consent.ts'
+import { sendSystemPush, validSystemPushTarget } from '../../src/system-push-send.ts'
 import { DesktopIdentitySigner } from './identity.ts'
 import { WindowsCurrentUserProtection } from './windows-protection.ts'
 import { openDesktopWssPorts, startDesktopEndpointPublisher, validateDesktopWssPolicy } from '../../integration/desktop-wss.ts'
@@ -35,13 +41,16 @@ const workspaceReapproval = 'The encrypted phone connection changed. Approve wor
 const tailnetAddress = z.string().refine(isDeviceTailnetAddress)
 const settings = z.object({ enabled: z.literal(true), desktopId: identifier, deviceId: identifier, identityAlias: alias, phoneIdentityAlias: alias, audience: z.string().max(253).regex(/^[a-z0-9.-]+$/), identityProtectionTimeoutMs: positive,
   connectionMode: z.enum(['paired', 'window']).default('paired'), reconnectMs: positive.default(5000),
+  commandName: z.enum(['harmony-device', 'feijian-device']).default('harmony-device'),
+  notify: z.object({ settleMs: positive.max(60000).default(8000), reopenMs: positive.max(60000).default(1000) }).strict().default(() => ({ settleMs: 8000, reopenMs: 1000 })),
   historyPage: z.object({ maxMessages: positive.max(50), targetBytes: positive, openingMaxMessages: positive.max(50).optional(),
     turnWindow: z.object({ minMessages: positive, minTurns: positive }).strict().optional() }).strict()
     .refine(value => value.turnWindow === undefined || value.turnWindow.minMessages <= value.maxMessages).optional(),
   lan: z.object({ address: z.string().optional(), port: positive.max(65535),
     tailnet: z.object({ localAddress: tailnetAddress, peerAddress: tailnetAddress }).strict().refine(value => value.localAddress !== value.peerAddress).optional(),
-    rendezvous: z.object({ wlanInterface: z.string().min(1).max(128).optional(), tailnetInterface: z.string().min(1).max(128), tailnetPeerAddress: tailnetAddress }).strict()
-      .refine(value => value.wlanInterface !== value.tailnetInterface).optional(),
+    rendezvous: z.object({ wlanInterface: z.string().min(1).max(128).optional(), tailnetInterface: z.string().min(1).max(128).optional(), tailnetPeerAddress: tailnetAddress.optional() }).strict()
+      .refine(value => (value.tailnetInterface === undefined) === (value.tailnetPeerAddress === undefined)
+        && (value.tailnetInterface === undefined || value.wlanInterface !== value.tailnetInterface)).optional(),
   }).strict().refine(value => (value.address === undefined || value.tailnet === undefined && isDeviceLanEndpoint(value.address, value.port))
     && (value.rendezvous === undefined || value.address === undefined && value.tailnet === undefined)).optional(),
   enrollmentTtlMs: positive.max(600000), connectionTtlMs: positive.max(1800000), challengeTtlMs: positive, maxChallenges: positive, maxCatalogRows: positive, maxPublicBytes: positive, routingTtlMs: positive, journalMode: z.enum(['create', 'reopen']),
@@ -63,7 +72,7 @@ export const inject = [...required]
 function commandServices(options: DeviceCommandOptions): Array<(typeof required)[number] | 'clientModules'> {
   return options.workspace === undefined ? [...required] : [...required, 'clientModules']
 }
-interface Prepared { readonly context: Context; readonly owner: DeviceBindingOwner; readonly routes: DeviceRouteOwner; readonly signer: DesktopIdentitySigner; readonly storage: CredentialDeviceBindingStorage; readonly workspace?: DeviceWorkspaceAccess; dispose(): Promise<void> }
+interface Prepared { readonly context: Context; readonly owner: DeviceBindingOwner; readonly routes: DeviceRouteOwner; readonly signer: DesktopIdentitySigner; readonly storage: CredentialDeviceBindingStorage; readonly workspace?: DeviceWorkspaceAccess; readonly push: DevicePushRegistration; readonly sender: DevicePushSender; dispose(): Promise<void> }
 class DeviceCommand {
   private readonly authority = {}
   private readonly lifetime = new AbortController()
@@ -75,28 +84,57 @@ class DeviceCommand {
   private offered = false
   private closed = false
   private relay: DeviceBindingDesktopRelay | undefined
+  private notifier: { readonly registration: string; readonly service: DeviceNotifier } | undefined
   private readonly workspaceConsent: WorkspaceConsent | undefined
+  private readonly interactionConsent: DeviceInteractionConsent
+  private lastInteractionPoll: DeviceInteractionPoll = { at: null, sessionId: null, enabled: null, itemCount: null, reason: null }
   private readonly automatic: AutomaticConnection | undefined
   constructor(private readonly ctx: Context, private readonly options: DeviceCommandOptions) {
+    this.interactionConsent = new DeviceInteractionConsent(ctx, options.desktopId, options.deviceId)
     if (options.workspace !== undefined) this.workspaceConsent = new WorkspaceConsent(ctx, options.desktopId, options.deviceId)
     if (options.connectionMode === 'paired') this.automatic = new AutomaticConnection({ available: () => !this.closed && !this.busy && !this.stopping && !this.offered, connected: () => this.product !== undefined && this.relay?.terminalState === undefined, connect: async () => { this.busy = true; try { await this.connectSaved() } finally { this.busy = false } }, disconnect: () => this.clear(), failed: () => this.ctx.logger('harmony-device').warn('Saved phone connection unavailable; retrying') }, { after: (ms, callback) => { const timer = setTimeout(callback, ms); return () => clearTimeout(timer) } }, options.reconnectMs)
   }
   startAutomatic(): void { void this.automatic?.start().catch(error => { void error; this.ctx.logger('harmony-device').warn('Saved phone connection unavailable; retrying') }) }
   private async connectSaved(): Promise<boolean> {
     const raw = await new CredentialDeviceBindingStorage(this.ctx, this.options.desktopId, this.options.deviceId).read()
-    if (raw === null || deviceBindingSchema.parse(JSON.parse(raw)).revoked) return false
-    if (this.product !== undefined) await this.clear()
+    if (raw === null || deviceBindingSchema.parse(JSON.parse(raw)).revoked) {
+      if (this.notifier !== undefined) await this.clear()
+      return false
+    }
+    if (this.product !== undefined) await this.clear(true)
     try {
       const prepared = await this.prepare(), record = await prepared.owner.publicRecord(this.authority)
       if (record === null || record.revoked) return false
       await this.openProduct(prepared, record)
       return true
-    } catch (error) { await this.clear(); throw error }
+    } catch (error) { await this.clear(true); throw error }
   }
   private async openProduct(prepared: Prepared, record: DeviceBinding, route?: DeviceRoute): Promise<void> {
     const lan = this.options.lan
     if (lan !== undefined && route !== undefined) throw new Error('LAN requires the saved device binding')
     const provider = await deviceCommandStep('profile-provider', () => new DeviceBindingProfileProvider(prepared.context, Date.now))
+    const registration = JSON.stringify(record)
+    if (this.notifier?.registration !== registration) {
+      await this.closeNotifier()
+      const service = await deviceCommandStep('notifier-create', () => {
+        const ctx = this.ctx
+        const storage = new CredentialDeviceBindingStorage(ctx, record.desktopId, record.deviceId)
+        const push = new DevicePushRegistration(ctx, record.desktopId, record.deviceId)
+        const sender = new DevicePushSender(ctx, record.desktopId, record.deviceId)
+        const binding = async () => await storage.read() === registration ? record : null
+        return new DeviceNotifier(ctx, {
+          follow: (sessionId, signal) => ctx.sessionController.follow({ address: { kind: 'session', sessionId }, assistantStream: true }, signal),
+          visible: async sessionId => await binding() !== null && (await ctx.sessionController.list({}, AbortSignal.timeout(30000))).items.some(row => row.sessionId === sessionId && row.origin !== 'subagent'),
+          binding,
+          token: selected => push.resolve(selected),
+          sender: () => sender.resolve(),
+          settleMs: this.options.notify.settleMs,
+          reopenMs: this.options.notify.reopenMs,
+        })
+      })
+      this.notifier = { registration, service }
+    }
+    const notifier = this.notifier.service
     const { options, spec } = await deviceCommandStep('transport-policy', () => {
       const options: Desktop.Options = {
         enabled: true, desktopId: record.desktopId, profileId: 'desktop', relayEnabled: true,
@@ -110,8 +148,8 @@ class DeviceCommand {
     const selection = route === undefined ? { paired: record } : { route }
     const historyPage = this.options.historyPage === undefined ? undefined : { ...spec.snapshot, maxMessages: this.options.historyPage.maxMessages,
       targetBytes: this.options.historyPage.targetBytes, ...(this.options.historyPage.turnWindow === undefined ? {} : { turnWindow: this.options.historyPage.turnWindow }) }
-    const openPorts = async () => {
-      if (lan === undefined) return openDesktopWssPorts(this.options.wss, trust, prepared.signer, record.phonePublicSpki)
+    const openRelay = () => openDesktopWssPorts(this.options.wss, trust, prepared.signer, record.phonePublicSpki)
+    const openLan = async (lan: NonNullable<DeviceCommandOptions['lan']>) => {
       const ports = await openDesktopLanPorts(lan, this.options.wss, trust, prepared.signer, record.phonePublicSpki)
       if (ports.endpoints === undefined) return ports
       let stop = () => Promise.resolve()
@@ -131,9 +169,14 @@ class DeviceCommand {
         } } }
       } catch (error) { await Promise.all([stop(), ports.lan.close()]); throw error }
     }
-    await deviceCommandStep('relay-provider', () => prepared.context.provide('harmonyRelayLifecycle', this.relay = new DeviceBindingDesktopRelay(prepared.owner, provider, { ...selection, desktopId: record.desktopId, ...(historyPage === undefined ? {} : { historyPage }), ...(prepared.workspace === undefined ? {} : { workspace: prepared.workspace, traceWorkspaceRequests: this.options.workspace?.traceRequests === true }), isRouteCurrent: async () => route === undefined ? JSON.stringify(await prepared.owner.publicRecord(this.authority)) === JSON.stringify(record) : JSON.stringify(await prepared.routes.current(this.authority)) === JSON.stringify(route), trust, policy: this.options.relay, limits: spec.limits, openPorts })))
+    const openPorts = () => lan === undefined ? openRelay() : { listeners: [() => openLan(lan), openRelay], reconnectMs: this.options.reconnectMs }
+    const interactions = new DeviceInteractionAccess(prepared.context)
+    await deviceCommandStep('relay-provider', () => prepared.context.provide('harmonyRelayLifecycle', this.relay = new DeviceBindingDesktopRelay(prepared.owner, provider, { ...selection, desktopId: record.desktopId, interactions: async (request, active) => {
+      const consent = await this.interactionConsent.authorize(record.signature)
+      return interactions.request(request, () => active() && consent())
+    }, onInteractionPoll: poll => { this.lastInteractionPoll = poll }, onSelected: sessionId => notifier.follow(id<'SessionId'>(sessionId)), ...(historyPage === undefined ? {} : { historyPage }), ...(prepared.workspace === undefined ? {} : { workspace: prepared.workspace, traceWorkspaceRequests: this.options.workspace?.traceRequests === true }), pushRegistration: { register: async (binding, token) => { await prepared.push.register(binding, token, Date.now()); return { outcome: 'registered' as const, epoch: binding.epoch } } }, isRouteCurrent: async () => route === undefined ? JSON.stringify(await prepared.owner.publicRecord(this.authority)) === JSON.stringify(record) : JSON.stringify(await prepared.routes.current(this.authority)) === JSON.stringify(route), trust, policy: this.options.relay, limits: spec.limits, openPorts })))
     let stopProduct: (() => Promise<void>) | undefined
-    await deviceCommandStep('product-activate', async () => { const product = prepared.context.plugin(Desktop, options); stopProduct = () => product.dispose(); await product; if (this.closed) throw new Error('device startup cancelled'); this.product = stopProduct }, [() => stopProduct?.(), () => this.clear()])
+    await deviceCommandStep('product-activate', async () => { const product = prepared.context.plugin(Desktop, options); stopProduct = () => product.dispose(); await product; if (this.closed) throw new Error('device startup cancelled'); this.product = stopProduct }, [() => stopProduct?.(), () => this.clear(route === undefined && this.automatic !== undefined)])
   }
   private async approve(invocation: CommandInvocation, question: string): Promise<boolean> { const answer = await this.ctx.userQuestions.ask({ agent: invocation.agent, signal: invocation.signal, questions: [{ id: 'harmony-device', header: 'Harmony device', question, options: [{ label: 'Deny' }, { label: 'Allow' }] }] }); invocation.signal.throwIfAborted(); return !this.closed && answer.answers.length === 1 && answer.answers[0]?.id === 'harmony-device' && answer.answers[0].selected.length === 1 && answer.answers[0].selected[0] === 'Allow' && answer.answers[0].custom === undefined }
   private async prepare(): Promise<Prepared> {
@@ -156,13 +199,15 @@ class DeviceCommand {
           { after: (ms, callback) => { const timer = setTimeout(callback, ms); return () => clearTimeout(timer) } }, this.workspaceConsent)
         inner.effect(() => () => workspace?.close())
       }
-      selected = { context: inner, owner, routes, signer, storage, ...(workspace === undefined ? {} : { workspace }), dispose: () => fork.dispose() }
+      const push = new DevicePushRegistration(inner, policy.desktopId, policy.deviceId), sender = new DevicePushSender(inner, policy.desktopId, policy.deviceId)
+      selected = { context: inner, owner, routes, signer, storage, push, sender, ...(workspace === undefined ? {} : { workspace }), dispose: () => fork.dispose() }
     } })
     try { await fork; if (selected === undefined || this.closed) throw new Error('device owner unavailable'); this.prepared = selected; return selected }
     catch (error) { try { await fork.dispose() } finally { signer.close() }; throw new DeviceCommandPreparationError('owner-create', error) }
   }
   private pair(route: DeviceRoute) { return { pairId: route.offer.routeId, desktopPublicSpki: route.offer.binding.desktopPublicSpki, phonePublicSpki: route.offer.binding.phonePublicSpki, epoch: route.offer.routeEpoch, expiresAt: route.offer.expiresAt, revoked: false } }
-  private async clear(): Promise<void> { const product = this.product, prepared = this.prepared; this.product = undefined; this.relay = undefined; this.prepared = undefined; this.offered = false; const results = await Promise.allSettled([product?.(), prepared?.dispose()]); prepared?.signer.close(); if (results.some(result => result.status === 'rejected')) throw new Error('device product cleanup failed') }
+  private async closeNotifier(): Promise<void> { const notifier = this.notifier; this.notifier = undefined; await notifier?.service.close() }
+  private async clear(keepNotifier = false): Promise<void> { const product = this.product, prepared = this.prepared; this.product = undefined; this.relay = undefined; this.prepared = undefined; this.offered = false; const results = await Promise.allSettled([product?.(), prepared?.dispose(), keepNotifier ? undefined : this.closeNotifier()]); prepared?.signer.close(); if (results.some(result => result.status === 'rejected')) throw new Error('device product cleanup failed') }
   private async cancelWorkspaceApproval(): Promise<void> {
     const pending = this.workspaceApproval
     if (pending === undefined) return
@@ -255,8 +300,70 @@ class DeviceCommand {
         await this.openProduct(prepared, record, route)
         return result('transport-started')
       }
-      if (verb === 'revoke' && raw === '') { if (!await this.approve(invocation, 'Durably revoke this device binding and all its current tickets? Publish the signed tombstone to the route journal separately before acknowledging relay revocation.')) return { kind: 'error', text: 'Device revocation was not approved.' }; const prepared = await this.prepare(); const retired = await Promise.allSettled([prepared.routes.retire(this.authority), prepared.owner.revoke(this.authority)]); if (retired.some(item => item.status === 'rejected')) { await this.clear(); throw new Error('device revocation outcome unknown') }; const record = await prepared.owner.publicRecord(this.authority); if (record === null) throw new Error('device tombstone unavailable'); await this.clear(); return result('revoked', record) }
-      return { kind: 'error', text: 'Use status, start, confirm, route-start, route-confirm, route-status, directory, connect, reconnect, stop, revoke, workspace-status, workspace-allow, workspace-remember or workspace-stop.' }
+      if (verb === 'interaction-status' && raw === '') {
+        const store = this.prepared?.storage ?? new CredentialDeviceBindingStorage(this.ctx, this.options.desktopId, this.options.deviceId)
+        const value = await store.read(), record = value === null ? null : deviceBindingSchema.parse(JSON.parse(value))
+        const bound = record !== null && !record.revoked, revoked = record?.revoked === true
+        const consent = await this.interactionConsent.inspect(bound ? record.signature : undefined)
+        const connectionMode = this.options.connectionMode
+        const gatewaySupported = typeof this.ctx.typertGateway.registerRemoteEventParticipant === 'function'
+        const interactionEnabled = connectionMode === 'paired' && gatewaySupported && bound && consent.matchesBinding
+        const recommendedAction = !bound ? '请先在飞简与桌面之间完成配对。'
+          : connectionMode !== 'paired' ? '请将桌面连接模式切换为 paired。'
+            : !gatewaySupported ? '请更新桌面 Host 后再开启手机交互。'
+              : !consent.matchesBinding ? '请在桌面根会话执行 /' + this.options.commandName + ' interaction-allow，并点击 Allow。'
+                : '手机交互授权已开启，无需操作。'
+        return result('interaction-status', { interactionEnabled, connectionMode, gatewaySupported,
+          binding: { bound, state: revoked ? 'revoked' : bound ? 'bound' : 'not-bound', revoked, epoch: record?.epoch ?? null },
+          consent, lastPoll: this.lastInteractionPoll, recommendedAction,
+        })
+      }
+      if (verb === 'interaction-allow' && raw === '') {
+        if (this.options.connectionMode !== 'paired') return { kind: 'error', text: 'Phone interaction requires paired connection mode.' }
+        if (typeof this.ctx.typertGateway.registerRemoteEventParticipant !== 'function') return { kind: 'error', text: 'Update the desktop Host before enabling phone interaction.' }
+        const prepared = await this.prepare(), record = await prepared.owner.publicRecord(this.authority)
+        if (record === null || record.revoked) return { kind: 'error', text: 'Pair this phone before allowing it to answer questions and tool permission requests.' }
+        if (!await this.approve(invocation, 'Allow the paired phone to read and answer live Agent questions and approve or reject individual tool operations in its selected desktop Session? The desktop can also answer. This stays enabled until you revoke it.')) return { kind: 'error', text: 'Phone interaction was not approved.' }
+        const current = await prepared.owner.publicRecord(this.authority)
+        invocation.signal.throwIfAborted()
+        if (current?.signature !== record.signature || current.revoked) return { kind: 'error', text: 'The phone pairing changed before interaction access was granted.' }
+        await this.interactionConsent.write(record.signature)
+        return result('interaction-allowed')
+      }
+      if (verb === 'interaction-stop' && raw === '') {
+        await this.interactionConsent.write(undefined)
+        return result('interaction-stopped')
+      }
+      if (verb === 'push-configure') {
+        const prepared = await this.prepare(), record = await prepared.owner.publicRecord(this.authority)
+        if (record === null || record.revoked) return { kind: 'error', text: 'Pair this phone before configuring automatic push.' }
+        const target: unknown = raw === '' ? undefined : JSON.parse(raw)
+        if (!await this.approve(invocation, 'Use this local Huawei service-account file or supplied Push Kit bearer to send automatic notifications to the paired phone? A local file is used to sign a short-lived bearer on each send. Revoking the pairing clears the sender configuration.')) return { kind: 'error', text: 'Automatic push was not approved.' }
+        await prepared.sender.configure(target, Date.now())
+        return result('push-configured')
+      }
+      if (verb === 'push-clear' && raw === '') {
+        const prepared = await this.prepare()
+        await prepared.sender.clear()
+        return result('push-cleared')
+      }
+      if (verb === 'push-status' && raw === '') {
+        const prepared = await this.prepare(), record = await prepared.owner.publicRecord(this.authority)
+        const sender = await prepared.sender.resolve(), token = record === null || record.revoked ? null : await prepared.push.resolve(record)
+        return result('push-status', { bound: record !== null && !record.revoked, senderConfigured: sender !== null, tokenStored: token !== null, notifierSessions: this.notifier?.service.sessions() ?? [] })
+      }
+      if (verb === 'push-smoke') {
+        const prepared = await this.prepare(), record = await prepared.owner.publicRecord(this.authority)
+        if (record === null || record.revoked) return { kind: 'error', text: 'Pair this phone before sending a push smoke.' }
+        const target: unknown = raw === '' ? await prepared.sender.resolve() : JSON.parse(raw)
+        if (!validSystemPushTarget(target)) return { kind: 'error', text: 'Configure the Push Kit sender first or supply JSON { projectId, bearer } for this phone application.' }
+        const token = await prepared.push.resolve(record)
+        if (token === null) return { kind: 'error', text: 'No push token is stored for the current binding. On the phone, open the device page and enable system notifications first.' }
+        if (!await this.approve(invocation, 'Send one test notification to the paired phone through Huawei Push Kit? This contacts Huawei using the selected sender configuration and the paired phone’s stored push token.')) return { kind: 'error', text: 'Push smoke was not approved.' }
+        return result('push-smoke', { outcome: await sendSystemPush(target, token) })
+      }
+      if (verb === 'revoke' && raw === '') { if (!await this.approve(invocation, 'Durably revoke this device binding and all its current tickets? Publish the signed tombstone to the route journal separately before acknowledging relay revocation.')) return { kind: 'error', text: 'Device revocation was not approved.' }; const prepared = await this.prepare(); const retired = await Promise.allSettled([prepared.routes.retire(this.authority), prepared.owner.revoke(this.authority), prepared.push.clear(), prepared.sender.clear(), this.interactionConsent.write(undefined)]); if (retired.some(item => item.status === 'rejected')) { await this.clear(); throw new Error('device revocation outcome unknown') }; const record = await prepared.owner.publicRecord(this.authority); if (record === null) throw new Error('device tombstone unavailable'); await this.clear(); return result('revoked', record) }
+      return { kind: 'error', text: 'Use status, start, confirm, route-start, route-confirm, route-status, directory, connect, reconnect, stop, revoke, push-configure, push-clear, push-status, push-smoke, interaction-status, interaction-allow, interaction-stop, workspace-status, workspace-allow, workspace-remember or workspace-stop.' }
     } catch (error) {
       if (verb === 'workspace-allow' && error instanceof WorkspaceError && error.code === 'workspace-grant-required') return { kind: 'error', text: workspaceReapproval }
       return { kind: 'error', text: deviceCommandFailure(error, invocation.signal.aborted) }
@@ -279,5 +386,5 @@ export async function apply(ctx: Context, candidate: unknown = { enabled: false 
   if (options.audience !== options.wss.host || options.challengeTtlMs > options.relay.maxChallengeTtlMs || options.lan !== undefined && options.connectionMode !== 'paired') throw new Error('device command policy denied')
   if (options.workspace !== undefined && (Math.ceil(options.workspace.wire.maxChunkBytes * 4 / 3) + 256 > options.relay.e2e.maxPlaintextBytes
     || options.workspace.wire.maxRequestBytes > options.relay.e2e.maxPlaintextBytes)) throw new Error('workspace messages exceed device envelope capacity')
-  await ctx.inject(commandServices(options), inner => { if (inner.profileContext.name !== 'desktop') throw new Error('device command requires desktop profile'); const command = new DeviceCommand(inner, options); inner.effect(() => () => command.close()); inner.effect(() => inner.commands.register({ name: 'harmony-device', description: 'Bind the original phone to visible desktop Sessions', input: { hint: 'status | start <public JSON> | confirm <signed JSON> | route-start | route-confirm <signed JSON> | route-status | connect | stop | revoke' }, recordInput: false, handler: invocation => command.run(invocation) })); command.startAutomatic() })
+  await ctx.inject(commandServices(options), inner => { if (inner.profileContext.name !== 'desktop') throw new Error('device command requires desktop profile'); const command = new DeviceCommand(inner, options); inner.effect(() => () => command.close()); inner.effect(() => inner.commands.register({ name: options.commandName, description: 'Bind the original phone to visible desktop Sessions', input: { hint: 'status | start <public JSON> | confirm <signed JSON> | route-start | route-confirm <signed JSON> | route-status | connect | stop | revoke | push-configure <JSON> | push-clear | push-status | push-smoke [JSON] | interaction-status | interaction-allow | interaction-stop' }, recordInput: false, handler: invocation => command.run(invocation) })); command.startAutomatic() })
 }

@@ -11,6 +11,7 @@ import { profileServicePorts, ProfileDesktopExecutor } from './ports.ts'
 import { DEFAULT_SNAPSHOT_MAX_BYTES, type SessionWindowPolicy } from './session-window.ts'
 import { openProfileJournal } from './journal.ts'
 import { deviceCommandStep } from './device-command-step.ts'
+import { AttentionProjection, type AttentionEvent, type AttentionState } from './attention-events.ts'
 import { MobileBffCore, FollowJournal } from '../../integration/mobile-bff.ts'
 import { parseCommand, text, LinkError, MOBILE_LINK_PROTOCOL } from '../../src/link-protocol.ts'
 import type { MobileOperation, LinkConfig, DeviceId } from '../../src/link-protocol.ts'
@@ -69,7 +70,9 @@ export function resolveOptions(request: Options, clock: () => number): Spec {
     maxEnvelopeBytes: value.maxEnvelopeBytes, maxAdmissionRecords: value.maxAdmissionRecords, followTtlMs: value.followTtlMs, maxFollowFrames: value.maxFollowFrames, maxFollowBytes: value.maxFollowBytes, maxSessions: value.maxSessions, maxPeers: value.maxPeers }
 }
 const operations: readonly MobileOperation[] = ['task.submit', 'task.receipt', 'session.cancel', 'session.sync', 'rich.mount', 'rich.snapshot', 'rich.saveDraft', 'rich.invoke', 'rich.status', 'rich.dispose']
-interface Runtime { readonly deviceId: DeviceId; readonly sessionId: SessionId; readonly executor: ProfileDesktopExecutor; readonly authorizer: ReturnType<ProfilePeerAdmission['bind']>; readonly journal: FollowJournal; readonly core: MobileBffCore; readonly controller: AbortController; readonly pump: Promise<void>; readonly ready: Promise<void>; readonly outcome: { failure?: unknown } }
+/** One attention change, deduplicated by the per-Session projection, for a paired-transport consumer. */
+export interface AttentionNotice { readonly sessionId: SessionId; readonly event: AttentionEvent }
+interface Runtime { readonly deviceId: DeviceId; readonly sessionId: SessionId; readonly executor: ProfileDesktopExecutor; readonly authorizer: ReturnType<ProfilePeerAdmission['bind']>; readonly journal: FollowJournal; readonly core: MobileBffCore; readonly controller: AbortController; readonly pump: Promise<void>; readonly ready: Promise<void>; readonly outcome: { failure?: unknown }; readonly attention: AttentionProjection }
 
 /** Same-profile Remote service; each request uses ctx.invocation.peer and no caller-provided peer/cookie can replace it. */
 export class HarmonyDesktop extends TypertRemoteService {
@@ -77,6 +80,7 @@ export class HarmonyDesktop extends TypertRemoteService {
   private readonly peers = new Map<PeerScope, Map<SessionId, Runtime>>()
   private readonly peerExecutors = new Map<PeerScope, ProfileDesktopExecutor>()
   private readonly generation = id<'mobile-wire-instance'>('profile-' + randomUUID())
+  private readonly attentionListeners = new Set<(notice: AttentionNotice) => void>()
   private closed = false
   private shuttingDown: Promise<void> | null = null
   private readonly stopRevoke: () => void
@@ -164,11 +168,17 @@ export class HarmonyDesktop extends TypertRemoteService {
     const journal = new FollowJournal(sessionId, { clock: this.spec.limits.clock, ttlMs: this.spec.followTtlMs, maxFrames: this.spec.maxFollowFrames, maxBytes: this.spec.maxFollowBytes, maxFrameBytes: this.spec.limits.maxPacketBytes })
     const core = new MobileBffCore({ adapter: executor, registry: authorizer, journal, desktopId: command.desktopId, deviceId: command.deviceId, instance: id<'mobile-wire-instance'>('profile-peer-' + randomUUID()), mode: 'desktop-profile' })
     const controller = new AbortController(), opened = Promise.withResolvers<void>(), outcome: Runtime['outcome'] = {}
+    const attention = new AttentionProjection(sessionId)
     let didOpen = false
     const pump = (async () => {
       try {
         for await (const frame of this.ctx.sessionController.follow({ address: { kind: 'session', sessionId }, assistantStream: true }, controller.signal)) {
-          if (frame.type === 'snapshot') { didOpen = true; opened.resolve() } else journal.publish(sessionId, frame)
+          if (frame.type === 'snapshot') { didOpen = true; opened.resolve(); attention.apply(frame) }
+          else {
+            journal.publish(sessionId, frame)
+            // Snapshot history above only primed deduplication and the open turn; only live frames become notices.
+            for (const event of attention.apply(frame)) for (const listener of [...this.attentionListeners]) listener({ sessionId, event })
+          }
         }
         if (!controller.signal.aborted) throw new Error('harmony canonical follow ended')
       } catch (error) {
@@ -176,10 +186,30 @@ export class HarmonyDesktop extends TypertRemoteService {
         if (!controller.signal.aborted) { outcome.failure = error; journal.close() }
       }
     })()
-    const runtime: Runtime = { deviceId: command.deviceId, sessionId, executor, authorizer, journal, core, controller, pump, ready: opened.promise, outcome }
+    const runtime: Runtime = { deviceId: command.deviceId, sessionId, executor, authorizer, journal, core, controller, pump, ready: opened.promise, outcome, attention }
     sessions.set(sessionId, runtime)
     try { await opened.promise; authorizer.authorize(command, sessionId); return runtime }
     catch (error) { await this.closePeer(peer); throw error }
+  }
+  /** @param sessionId - Session with an open peer runtime. @returns deduplicated attention state, or null when no live subscription owns the Session. */
+  attentionState(sessionId: SessionId): AttentionState | null {
+    const runtime = this.findRuntime(sessionId)
+    return runtime === undefined ? null : runtime.attention.state()
+  }
+  /**
+   * Observe live attention changes for Sessions a paired peer currently follows.
+   * A Session is reported only after its canonical subscription opened, so an unauthenticated, revoked or not-yet-subscribed Session emits nothing.
+   * @param listener - receives one notice per first-observed change; it never receives message, question or tool-argument text.
+   * @returns disposer.
+   */
+  onAttention(listener: (notice: AttentionNotice) => void): () => void {
+    this.attentionListeners.add(listener)
+    return () => { this.attentionListeners.delete(listener) }
+  }
+  private findRuntime(sessionId: SessionId): Runtime | undefined {
+    if (this.closed) return undefined
+    for (const sessions of this.peers.values()) { const runtime = sessions.get(sessionId); if (runtime !== undefined) return runtime }
+    return undefined
   }
   /** @param argument - strict versioned command argument. @param sessionId - carrier-resolved Session checked again against command ownership. @param signal - wait lifetime; it never cancels an accepted task. @returns original canonical request result. */
   @Remote({ resources: { session: (_argument: ProfileRpcArgument, sessionId: SessionId) => sessionId } })

@@ -45,8 +45,9 @@ export async function openDesktopLanPorts(endpoint: DesktopLanAddress, limits: D
     || p256CredentialId(signer.publicSpki) !== trust.credentialId) throw new Error('desktop LAN policy denied')
   if (tailnet !== undefined && (!automatic || !isDeviceTailnetAddress(tailnet.localAddress)
     || !isDeviceTailnetAddress(tailnet.peerAddress) || tailnet.localAddress === tailnet.peerAddress)) throw new Error('desktop tailnet policy denied')
-  if (rendezvous !== undefined && (!automatic || tailnet !== undefined || rendezvous.wlanInterface === rendezvous.tailnetInterface
-    || !isDeviceTailnetAddress(rendezvous.tailnetPeerAddress))) throw new Error('desktop endpoint publication policy denied')
+  if (rendezvous !== undefined && (!automatic || tailnet !== undefined || (rendezvous.tailnetInterface === undefined) !== (rendezvous.tailnetPeerAddress === undefined)
+    || rendezvous.tailnetInterface !== undefined && rendezvous.wlanInterface === rendezvous.tailnetInterface
+    || rendezvous.tailnetPeerAddress !== undefined && !isDeviceTailnetAddress(rendezvous.tailnetPeerAddress))) throw new Error('desktop endpoint publication policy denied')
   const endpoints = rendezvous === undefined ? undefined : () => readDesktopEndpoints(rendezvous, endpoint.port)
   const accepts = (remote: string, local: string): boolean => {
     if (endpoints === undefined || rendezvous === undefined) return isDeviceLanPeer(remote, local)

@@ -8,6 +8,7 @@ import type { DeviceSessionRoute } from './mobile-device-product.ts'
 import type { DeviceSessionAction, DeviceSessionRow } from './device-session-directory.ts'
 import type { DeviceSessionHistory } from './device-history-cache.ts'
 import type { WorkspaceRequest } from './workspace-protocol.ts'
+import type { DeviceInteractionRequest } from './device-interaction-protocol.ts'
 interface Wait { readonly workspace: boolean; resolve(value: unknown): void; reject(error: Error): void; stop(): void }
 /** Existing native connection is shared; each selected Session has independent correlation ids and an owned subscriber. */
 export class DeviceProductRpc {
@@ -36,7 +37,7 @@ export class DeviceProductRpc {
     for (const [prefix, receive] of this.views) if (packet.id.startsWith(prefix)) { receive(raw); return }
   }
   /** @param value - fixed device or workspace request constructed by native code. @returns acknowledged public result. A missing workspace grant rejects before workspace dispatch. Timeout never retries the operation. */
-  call(value: { readonly method: 'metadata'; readonly argument: null } | { readonly method: 'creation-options' } | { readonly method: 'select'; readonly route: DeviceSessionRoute } | { readonly method: 'history'; readonly route: DeviceSessionRoute; readonly argument: { readonly beforeSeq: number; readonly throughSeq: number } } | { readonly method: 'manage'; readonly action: DeviceSessionAction } | { readonly method: 'workspace'; readonly argument: WorkspaceRequest }, signal?: AbortSignal): Promise<unknown> {
+  call(value: { readonly method: 'metadata'; readonly argument: null } | { readonly method: 'creation-options' } | { readonly method: 'select'; readonly route: DeviceSessionRoute } | { readonly method: 'history'; readonly route: DeviceSessionRoute; readonly argument: { readonly beforeSeq: number; readonly throughSeq: number } } | { readonly method: 'manage'; readonly action: DeviceSessionAction } | { readonly method: 'workspace'; readonly argument: WorkspaceRequest } | { readonly method: 'push-register'; readonly token: string } | DeviceInteractionRequest, signal?: AbortSignal): Promise<unknown> {
     const workspace = value.method === 'workspace', limit = workspace ? this.maxWorkspacePending : this.maxPending
     if (this.closed || [...this.pending.values()].filter(wait => wait.workspace === workspace).length >= limit) return Promise.reject(new TransportError('queue-full'))
     if (signal?.aborted) return Promise.reject(new TransportError('cancelled'))

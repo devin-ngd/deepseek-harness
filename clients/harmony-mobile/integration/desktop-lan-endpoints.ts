@@ -6,8 +6,8 @@ import type { DeviceEndpoints } from '../src/device-endpoint-exchange.ts'
 export interface DesktopEndpointInterfaces {
   /** Preferred local interface when it has one usable address. */
   readonly wlanInterface?: string | undefined
-  readonly tailnetInterface: string
-  readonly tailnetPeerAddress: string
+  readonly tailnetInterface?: string | undefined
+  readonly tailnetPeerAddress?: string | undefined
 }
 
 // Match complete interface names so e.g. vEthernet, Wi-Fi Direct and tunnel adapters do not match.
@@ -32,5 +32,5 @@ export function readDesktopEndpoints(names: DesktopEndpointInterfaces, port: num
       if (wlan !== null) break
     }
   }
-  return { wlan, tailnet: addressOn(names.tailnetInterface, isDeviceTailnetAddress), port }
+  return { wlan, tailnet: names.tailnetInterface === undefined ? null : addressOn(names.tailnetInterface, isDeviceTailnetAddress), port }
 }

@@ -22,11 +22,11 @@
 
 rc2.30 的 `/device` 组件默认使用 `connectionMode: paired`，自动等待已配对手机，掉线后重试。`connectionMode: window` 保留显式临时窗口流程。双端和中继的一次更新见[已配对自动连接](../docs/paired-connection-rc2.30.md)，原双端及常驻中继已更新，手机自动连接及真实会话列表已核验。下列版本记录为历史。
 
-要用原配对在局域网直连，在桌面 `/device` 配置中加入 `lan: { port: 17847 }`。在鸿蒙实验目录运行 `node scripts/prepare-device-native.mjs --version <version> --lan-port 17847` 准备配套手机候选。双端用同一端口进行 UDP 发现和 TCP 直连。手机在每次建连时发现电脑当前的私有 IPv4 地址，并用原配对认证电脑。网段允许设备互访及 UDP 广播时，发现过程无需 DHome。如果网络拦截广播但允许设备互访，可在桌面 `lan.address` 和手机的 `--lan-address` 中指定电脑地址。电脑不可达时，直连模式提示连接失败。
+要让已配对手机同时使用局域网和中继，在桌面 `/device` 条目保留原 `wss` 配置并加入 `lan: { port: 17847 }`。用 `node scripts/prepare-device-native.mjs --version <version> --lan-port 17847` 准备配套手机候选。原位升级时用 `--version-code <code>` 指定递增的应用版本号。手机在 Wi-Fi 下用 UDP 发现电脑的当前地址，再在相同端口连接 WebSocket。广播受限时可用同网段的 `--lan-address` 地址提示。发现与 WebSocket 升级合计最多等待 1.5 秒。超时、电脑不可达或使用蜂窝网络时，手机连接配对记录指定的中继。
 
-电脑的 Tailnet IPv4 稳定时，可在桌面 `/device` 配置中将 `lan.rendezvous` 换成 `lan.tailnet`。将 `lan.tailnet.localAddress` 设为电脑的 Tailnet IPv4，将 `lan.tailnet.peerAddress` 设为已配对手机的 Tailnet IPv4。准备手机包时，`--lan-port` 与 `lan.port` 一致，`--tailnet-address` 填电脑的 Tailnet IPv4。手机连接 Wi-Fi 时尝试局域网发现。未发现地址且 Tailnet 路由可用时，手机拨号到固定地址。两条路径均使用原配对进行新的加密握手，可跳过 DHome 地址上报。
+首条完成公钥校验和加密握手的通道接管连接。桌面关闭另一条候选通道，验证设备证明后签发票据。两条路径复用原绑定，其签名中的 audience 必须与 `wss.host` 一致。桌面保留 Tailnet 入站限制以兼容旧手机。
 
-使用动态地址时，可用 `lan.rendezvous.wlanInterface` 指定首选局域网网卡。每次取址先检查首选网卡；省略首选或首选无可用地址时，按常见有线、无线接口名称依次匹配（如 `以太网 3`、`Ethernet`、`WLAN` 和 `Wi-Fi`）。同类网卡按名称排序，只选有唯一可用私有 IPv4 的网卡。将 `lan.rendezvous.tailnetInterface` 设为桌面系统报告的 Tailscale 接口名称，将 `lan.rendezvous.tailnetPeerAddress` 设为已配对手机的 Tailnet IPv4，用于入站检查。保留 `lan.port`，省略 `lan.address` 和 `lan.tailnet`。准备手机包时用 `--lan-port 17847 --rendezvous`，端口与桌面一致。桌面等待手机连接期间发布当前地址，并订阅签名反连请求。手机连接 Wi-Fi 时先拨号到局域网发现的地址。桌面发布的地址在手机 Wi-Fi 网段之外且 Tailnet 可达时，手机优先拨 Tailnet，再尝试发布的局域网地址和反连。其余情况下，手机先尝试可用的局域网路径。首次 Tailnet 拨号失败后，如果路由仍然可达，手机再拨一次。反连需要手机、桌面和中继都支持 `harmony-relay-reverse-lan-v1`。桌面反连绑定所选局域网地址，使用同一端口和原配对。手机在接纳连接、超时或取消后关闭监听。所有数据路径都重新进行加密握手。Tailscale 必要时可使用 DERP。手机默认每 30 秒重试，可通过 `--reconnect-ms` 调整。
+要使用签名地址发布，设置 `lan.rendezvous: {}` 或指定 `lan.rendezvous.wlanInterface`，准备手机候选时传入 `--lan-port 17847 --rendezvous`。桌面依次检查首选网卡、有线网卡和无线网卡。手机可在同一探测时限内尝试已发布的同网段地址或签名 WLAN 反连。此模式默认每 30 秒重连，可用 `--reconnect-ms` 调整。
 
 较慢的连接可以在构建手机包时用 `--request-timeout-ms` 延长请求等待时间，用 `--catalog-refresh-ms` 降低会话目录的刷新频率。请求超时默认 10000 毫秒，刷新间隔默认 5000 毫秒。选项对该手机包的所有连接生效，包括局域网。
 
@@ -92,6 +92,26 @@ rc2.30 的 `/device` 组件默认使用 `connectionMode: paired`，自动等待�
 ## Harmony 命令反馈
 
 被动反馈组件在原 retained Session 中显示经过审查的公开结果和安全错误；缺少 Session 时不会发送替代通知。源码中的控制入口位于“设置 → 手机连接”，聊天输入框上方不显示面板。没有 retained Session 时，设置页提示先打开会话，不创建 Session。控制使用正式命令 API 并保留 Host 校验；需要确认的操作会关闭设置，让会话显示原有确认界面，重新打开「手机连接」可查看结果。挂载不授予权限，也不发送命令。见[早期控制面板验收与限制](../docs/control-panel-rc2.16.md)和[反馈验收](../docs/rc2-alignment.md)。
+
+## 桌面关注事件
+
+`ctx.harmonyDesktop.onAttention(listener)` 向同进程的配对传输消费方提供桌面自身的关注类 Session 变化；它是进程内读取面，不是 Remote 方法，不打开监听或发送器。来源仅为现有的规范 Session 事件：`approval/asked` 与 `approval/decided`（权限请求），`ask_user_question` 工具的 `tool/call` 与 `tool/result`（提问），以及 `turn/end`（真实终态）。`turn.ended` 通知携带真实的 `reason`：`completed`、带原因的 `cancelled`、带失败代码的 `error`、`blocked`、`max-tokens`、`interrupted` 或 `forked`；未知原因按错误上报，绝不报为完成。每个权限请求、提问和轮次结束在单个 Session 内只发一次；开启时的快照仅用于去重和记录当前轮次，因此回放的历史不产生通知。在配对端的规范订阅打开之前，Session 不发出任何事件；撤销关闭该运行时后也不发出。通知和 `attentionState(sessionId)` 只携带标识符、工具名和结果代码；问题文本、工具参数、回答、失败消息和原因绝不离开桌面，也不改变现有权限决策。`node scripts/desktop-attention-test.mjs` 运行离线覆盖。
+
+## 推送令牌注册
+
+device carrier 新增一个封闭 method `push-register`，请求体仅为 `{ token }`。它不在 `deviceGrantOperations` 之内，已有配对无需新签名。桌面把令牌绑定到送达它的已认证注册记录，存入已有 credentials provider（scope `harmony-device-push-v1`）；`DevicePushRegistration.resolve(binding)` 仅在身份、epoch 与双方 credentialId 仍一致时返回令牌，因此换绑后的设备读不到旧令牌，设备 `revoke` 命令会清除该记录。手机在用户授权通知后只发送一次令牌，不记录、不展示、不保留。`harmony-device push-smoke {"projectId","bearer"}` 在本地审批后用已存令牌向已配对手机发送一条无内容测试通知；项目 id 与服务账号令牌只在本次调用内使用，回复只含固定结果、HTTP 状态或 Push Kit code。`scripts/probe-system-push.mjs` 复用 `src/system-push-send.ts` 提供 stdin 驱动的 smoke。
+
+## 手机应答授权
+
+在桌面根会话运行 `/feijian-device interaction-status`，可查看配对状态、Host 支持情况、已保存的授权以及命令加载后的最近一次手机轮询。命令不会弹出授权窗口，也不会返回凭据值或交互内容。
+
+桌面命令 `interaction-allow` 请求授权，让已配对手机显示并处理 Agent 当前的普通提问和单次工具审批。该功能要求使用持久配对连接模式，有限时路由窗口不支持手机应答。授权仅适用于对应签名的配对记录，以及已认证连接当前选中的会话。`interaction-stop` 撤回授权。桌面或手机先提交的有效决定生效。计划审阅、长期授权和桌面配置确认由桌面处理。
+
+## 自动关注通知
+
+任务结束、新提问和权限申请在飞简前台显示应用内提示，后台显示系统通知。点击系统通知会打开对应会话。
+
+`harmony-device push-configure` 的 `serviceAccountFile` 接受本机绝对路径。经本地审批后，桌面在凭据服务中保存路径和项目 ID，并在每次发送时签发一小时有效的 JWT。仍可用 `projectId` 和 `bearer` 提供固定令牌。无参数的 `push-smoke` 使用已配置的发送端。`push-clear` 清除发送配置，`revoke` 同时清除发送配置和手机令牌。通知服务关注手机选中的会话，并在桌面进程运行期间跨传输自动重连保留订阅。撤销绑定或执行 `stop` 会结束订阅。通知服务折叠与配对传输相同的规范 follow 流，按持久 `seq` 去重（相邻 prompt 的 turn id 可重复），断线重开后从 opening 快照补查关注事件，每次发送前重新校验绑定签名、关注成员和 Session 可见性。新的权限请求、新的提问或轮次终态各推送一条无正文通知，复用同一个 `sendSystemPush` 客户端且 `testMessage: false`；已处理的请求和提问不打扰。完成的轮次在短暂静默窗内等待，若目标先开启新轮次则取消该完成通知，因此自动续轮的目标不会每轮误报整个目标完成；错误、取消、阻止、中断和超上限立即按分类上报。`node scripts/desktop-notifier-test.mjs` 运行离线覆盖。
 
 ## 设备路由窗口
 

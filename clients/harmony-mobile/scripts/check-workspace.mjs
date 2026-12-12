@@ -138,8 +138,20 @@ if (deviceCommand) for (const file of ['integration/device-workspace-command.spe
 if (deviceCommand && !deviceCommandUi && !commandClaim) packageFiles.push('packages/api/session-controller/lib/typert.host.js')
 if (commandClaim) packageFiles.push(resolve('integration/workspace-command-claim.spec.ts'))
 if (deviceCommandUi) packageFiles.push(resolve('integration/workspace-device-command-ui.spec.ts'))
-const deviceBuild = deviceCommandPrevious ? await unpackWorkspaceReview('harmony-mobile', world, root) : deviceCommandBuilt ? JSON.parse(await readFile('evidence/workspace-desktop-build.json', 'utf8')) : undefined
+const deviceBuildReport = process.env.DSH_HARMONY_DEVICE_BUILD_REPORT ?? 'evidence/workspace-desktop-build.json'
+if (deviceBuildReport !== 'evidence/workspace-desktop-build.json' && !/^evidence\/workspace-desktop-[\w-]+\.json$/.test(deviceBuildReport)) throw new Error('Select an isolated workspace desktop build report')
+const deviceBuild = deviceCommandPrevious ? await unpackWorkspaceReview('harmony-mobile', world, root) : deviceCommandBuilt ? JSON.parse(await readFile(deviceBuildReport, 'utf8')) : undefined
 if (deviceBuild) packageFiles.push(join(deviceBuild.stage, 'lib/device.js'), join(deviceBuild.stage, 'package.json'))
+let deviceProjection
+if (process.env.DSH_HARMONY_DEVICE_TEST_PROJECTION !== undefined) {
+  if (!deviceCommand || !deviceCommandBuilt || !deviceBuild) throw new Error('Device test projection requires a built device candidate')
+  deviceProjection = await realpath(process.env.DSH_HARMONY_DEVICE_TEST_PROJECTION)
+  if (!deviceProjection.startsWith(await realpath(resolve('.build')) + sep)) throw new Error('Device test projection must be isolated under .build')
+  const original = await readFile(join(deviceBuild.stage, 'lib/device.js')), projected = await readFile(deviceProjection)
+  const suffix = 'export { WindowsCurrentUserProtection, DeviceBindingDesktopRelay, DeviceBindingOwner, DeviceWorkspaceAccess, DesktopIdentitySigner };'
+  if (!projected.subarray(0, original.length).equals(original) || projected.subarray(original.length).toString().trim() !== suffix) throw new Error('Device test projection differs from the candidate beyond test exports')
+  packageFiles.push(deviceProjection)
+}
 if (creationEmulator) for (const file of ['harmony/entry/src/main/ets/pages/Index.ets', 'harmony/entry/src/main/ets/product/NativeProductOwner.ets', 'integration/native/CreationFixtureProduct.ets', 'integration/native/WorkspaceFixtureProduct.ets', 'desktop-plugin/src/device-binding-profile.ts', 'src/session-creation.ts']) packageFiles.push(resolve(file))
 if (emulatorPluginTarget) for (const file of ['harmony/entry/src/main/ets/pages/Index.ets', 'harmony/entry/src/main/resources/base/element/string.json',
   'integration/workspace-emulator.spec.ts', 'integration/workspace-emulator-fixture.ts', 'integration/native/PluginTargetHostProduct.ets',
@@ -189,6 +201,7 @@ Object.assign(env, { TEMP: tmp, TMP: tmp, DSH_HOME: join(world, 'home'), DSH_AGE
   DSH_HARMONY_WORKSPACE_WORLD: world, DSH_TEST_CHROMIUM_EXECUTABLE_PATH: 'C:/Program Files/Google/Chrome/Application/chrome.exe', NO_COLOR: '1' })
 if (navigation) env.DSH_HARMONY_WORKSPACE_NAVIGATION = navigation.stage
 if (deviceBuild) env.DSH_HARMONY_DEVICE_COMMAND_ENTRY = join(deviceBuild.stage, 'lib/device.js')
+if (deviceProjection !== undefined) env.DSH_HARMONY_DEVICE_TEST_PROJECTION = deviceProjection
 if (devflow) env.DSH_HARMONY_WORKSPACE_DEVFLOW = devflowPackage
 if (accessDevflow) env.DSH_HARMONY_WORKSPACE_ACCESS_DEVFLOW = '1'
 if (lanReview === '1') env.DSH_HARMONY_WORKSPACE_LAN_REVIEW = lanReview

@@ -6,11 +6,23 @@
   en: cbc03e98947abcf6
   zh: 7c6d2efdf317b82b
 /private-harmony-mobile-desktop-bundle:
-  en: 509c99995a0ac3a5
-  zh: 2c36365527a4c083
+  en: 01d31974fe408107
+  zh: c08daa43c39cdf7f
 /private-harmony-mobile-desktop-bundle/harmony-command-feedback:
   en: 09afd01b885b6c7e
   zh: e2eab3f4490eed3a
+/private-harmony-mobile-desktop-bundle/desktop-attention-events:
+  en: 127bfb2ad7bfd80c
+  zh: 0d87e7102b22013c
+/private-harmony-mobile-desktop-bundle/push-token-registration:
+  en: 8976c88eec426f62
+  zh: 1174a1d305b25cdc
+/private-harmony-mobile-desktop-bundle/phone-interaction-consent:
+  en: 107d3305f3d571e5
+  zh: 614480696df2895c
+/private-harmony-mobile-desktop-bundle/automatic-attention-notifications:
+  en: 69bb35397a0dda05
+  zh: 9f6fea2261fc7209
 /private-harmony-mobile-desktop-bundle/device-routing-windows:
   en: 21b75e3bc3cdb110
   zh: c58b69356b51c078

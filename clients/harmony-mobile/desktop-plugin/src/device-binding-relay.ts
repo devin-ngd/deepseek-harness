@@ -3,7 +3,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { PairedRelayFailure, validatePairedRelayPolicy, type PairedRelayPolicy } from '../../src/paired-relay.ts'
-import { openDeviceEndpoint, type DeviceEndpoint, type DeviceLinkPorts } from '../../src/device-lan.ts'
+import { openDesktopDeviceEndpoint, type DeviceListeners } from './device-listeners.ts'
+import type { DeviceEndpoint, DeviceLinkPorts } from '../../src/device-lan.ts'
 import type { EndpointRelayTrust } from '../../src/relay-control-client.ts'
 import type { EncryptedRelayConnection } from '../../integration/e2e-socket.ts'
 import type { DeviceTransportBinding } from '../../integration/device-auth.ts'
@@ -27,17 +28,34 @@ import type { WorkspacePageChunkTrace, WorkspaceWireHost, WorkspaceWireTrace } f
 import { isWorkspaceSessionPage } from './workspace-page-diagnostic.ts'
 import { workspaceRequestSchema, type WorkspaceRequest } from '../../src/workspace-protocol.ts'
 import { workspaceDiagnosticFailure, workspaceDiagnosticOperation } from '../../src/workspace-diagnostic.ts'
+import { parsePushRegister, type PushRegisterReply } from '../../src/device-push-protocol.ts'
+import { deviceInteractionRequestSchema, type DeviceInteractionRequest } from '../../src/device-interaction-protocol.ts'
+import type { DeviceInteractionAccess } from './device-interaction.ts'
 
 /** A separate desktop-local grant provider; old device registrations never create this capability. */
 export interface DeviceWorkspaceProvider {
   open(transport: DeviceTransportBinding, ticket: DeviceConnectionTicket): Promise<WorkspaceWireHost>
 }
 
+/** Desktop-local push token store; the relay only hands it the authenticated binding and the parsed token, and returns the bounded acknowledgement. */
+export interface DevicePushRegistrationProvider {
+  register(binding: DeviceBinding, token: string): Promise<PushRegisterReply>
+}
+
 /** Authenticated connection and the earliest deadline of its room and ticket. */
 export interface WorkspaceGrantLease { readonly transport: DeviceTransportBinding; readonly expiresAt: number }
 
+/** Outcome of the latest phone interaction query. The Session ID requires successful selection authorization. */
+export interface DeviceInteractionPoll {
+  readonly at: string | null
+  readonly sessionId: string | null
+  readonly enabled: boolean | null
+  readonly itemCount: number | null
+  readonly reason: 'interaction-disabled' | 'poll-failed' | null
+}
+
 /** Local routing lease and original crypto ports. `traceWorkspaceRequests` enables content-free timing on Host stdout. */
-export type DeviceBindingRelayPlan = { readonly desktopId: string; isRouteCurrent(): Promise<boolean>; readonly trust: EndpointRelayTrust; readonly policy: PairedRelayPolicy; readonly limits: LinkConfig; readonly historyPage?: HistoryPagePolicy; readonly workspace?: DeviceWorkspaceProvider; readonly traceWorkspaceRequests?: boolean; openPorts(): DeviceLinkPorts | Promise<DeviceLinkPorts> } & ({ readonly route: DeviceRoute; readonly paired?: never } | { readonly paired: DeviceBinding; readonly route?: never })
+export type DeviceBindingRelayPlan = { readonly desktopId: string; isRouteCurrent(): Promise<boolean>; readonly trust: EndpointRelayTrust; readonly policy: PairedRelayPolicy; readonly limits: LinkConfig; readonly historyPage?: HistoryPagePolicy; readonly workspace?: DeviceWorkspaceProvider; readonly pushRegistration?: DevicePushRegistrationProvider; readonly traceWorkspaceRequests?: boolean; readonly onSelected?: (sessionId: string) => void; readonly interactions?: (request: DeviceInteractionRequest, active: () => boolean) => Promise<ReturnType<DeviceInteractionAccess['request']>>; readonly onInteractionPoll?: (poll: DeviceInteractionPoll) => void; openPorts(): DeviceLinkPorts | DeviceListeners | Promise<DeviceLinkPorts | DeviceListeners> } & ({ readonly route: DeviceRoute; readonly paired?: never } | { readonly paired: DeviceBinding; readonly route?: never })
 const routeSchema = z.object({ desktopId: z.string().min(1).max(256), profileId: z.literal('desktop'), sessionId: z.string().min(1).max(256) }).strict()
 type WorkspaceStage = 'received' | 'result-ready' | 'sending' | 'socket-submitted'
 interface WorkspaceTrace { readonly seq: number; readonly started: number; operation: string; stage: WorkspaceStage }
@@ -90,7 +108,7 @@ export class DeviceBindingDesktopRelay implements DesktopRelayLifecycle {
     const close = () => {
       if (closing !== undefined) return closing
       stopRoute()
-      for (const action of [() => lifetime.abort(), ...[...work.values()].map(item => () => item.controller.abort()), () => endpoint?.close(), () => { if (!('lan' in ports)) ports.control.terminate() }]) { try { action() } catch (error) { void error; failed = true } }
+      for (const action of [() => lifetime.abort(), ...[...work.values()].map(item => () => item.controller.abort()), () => endpoint?.close(), () => { if ('control' in ports) ports.control.terminate() }]) { try { action() } catch (error) { void error; failed = true } }
       const stopEndpoint = async () => {
         if (endpoint === undefined && 'lan' in ports) await ports.lan.close()
         try { await endpoint?.settled() } catch (error) {
@@ -112,6 +130,34 @@ export class DeviceBindingDesktopRelay implements DesktopRelayLifecycle {
       }
       if (data.method === 'manage') { const value = fields(candidate, ['method', 'action']); return { value: jsonPayload(await channel.manage(value.action)) } }
       if (data.method === 'creation-options') { fields(candidate, ['method']); return { value: jsonPayload(await channel.creationOptions()) } }
+      if (data.method === 'push-register') {
+        const value = fields(candidate, ['method', 'token']), push = this.plan.pushRegistration, registration = this.plan.route === undefined ? this.plan.paired : this.plan.route.offer.binding
+        if (push === undefined) throw new Error('device push registration not granted')
+        const reply = await push.register(registration, parsePushRegister({ token: value.token }))
+        await assertRoute()
+        return { value: jsonPayload(reply) }
+      }
+      if (data.method === 'interactions' || data.method === 'interaction-decide') {
+        const interaction = deviceInteractionRequestSchema.parse(candidate)
+        const handle = this.plan.interactions
+        let sessionId: string | null = null
+        try {
+          // Route retirement can race an in-flight decision; only persistent paired mode supports interaction.
+          if (this.plan.route !== undefined || handle === undefined) throw new Error('Device interaction unavailable')
+          const result = await channel.interaction(interaction.sessionId, signal, active => {
+            sessionId = interaction.sessionId
+            return handle(interaction, active)
+          })
+          const value = jsonPayload(result)
+          if (interaction.method === 'interactions' && result.items !== undefined) {
+            this.plan.onInteractionPoll?.({ at: new Date().toISOString(), sessionId, enabled: result.enabled, itemCount: result.items.length, reason: result.enabled ? null : 'interaction-disabled' })
+          }
+          return { value }
+        } catch (error) {
+          if (interaction.method === 'interactions') this.plan.onInteractionPoll?.({ at: new Date().toISOString(), sessionId, enabled: null, itemCount: null, reason: 'poll-failed' })
+          throw error
+        }
+      }
       if (data.method === 'workspace') {
         const value = fields(candidate, ['method', 'argument']), original = binding, receipt = ticket
         const argument = workspaceRequestSchema.parse(value.argument)
@@ -138,7 +184,7 @@ export class DeviceBindingDesktopRelay implements DesktopRelayLifecycle {
           selected.assertCurrent(signal)
         } }
       }
-      if (data.method === 'select') { const value = fields(candidate, ['method', 'route']), route = routeSchema.parse(value.route); await channel.select(route); return { value: jsonPayload({ selected: route }) } }
+      if (data.method === 'select') { const value = fields(candidate, ['method', 'route']), route = routeSchema.parse(value.route); await channel.select(route); this.plan.onSelected?.(route.sessionId); return { value: jsonPayload({ selected: route }) } }
       if (data.method === 'history' && this.plan.historyPage !== undefined) {
         const value = fields(candidate, ['method', 'route', 'argument'])
         const { beforeSeq, throughSeq } = deviceHistoryCursorSchema.parse(value.argument)
@@ -148,8 +194,8 @@ export class DeviceBindingDesktopRelay implements DesktopRelayLifecycle {
       throw new Error('device carrier method denied')
     }
     try {
-      if ('lan' in ports && route !== undefined) throw new Error('LAN requires the saved device binding')
-      endpoint = openDeviceEndpoint(this.plan.trust, this.plan.policy, ports, async value => {
+      if (!('control' in ports) && route !== undefined) throw new Error('LAN requires the saved device binding')
+      endpoint = openDesktopDeviceEndpoint(this.plan.trust, this.plan.policy, ports, async value => {
         await assertRoute()
         if (binding === undefined || binding.signal.aborted || connection === undefined) throw new Error('device carrier binding unavailable')
         const outgoing = connection, requestBinding = binding
@@ -242,7 +288,13 @@ export class DeviceBindingDesktopRelay implements DesktopRelayLifecycle {
       }, (next, encrypted, roomDeadline) => {
         binding = next; connection = encrypted; proofPending = true; roomExpiresAt = roomDeadline
         track((async () => { await assertRoute(); const challenge = await this.owner.challenge(next, context); if (!next.signal.aborted && binding === next) await encrypted.send(jsonPayload({ kind: 'device-binding-challenge', value: challenge })) })())
-        next.signal.addEventListener('abort', () => { for (const item of work.values()) item.controller.abort(); track(closeWorkspace()); track(Promise.resolve().then(() => channel?.close())); channel = undefined; ticket = undefined; binding = undefined; connection = undefined; proofPending = false; this.grantLease = undefined }, { once: true })
+        next.signal.addEventListener('abort', () => {
+          if (binding !== undefined && binding !== next) return
+          const retired = channel
+          for (const item of work.values()) item.controller.abort()
+          track(closeWorkspace()); track(Promise.resolve().then(() => retired?.close()))
+          channel = undefined; ticket = undefined; binding = undefined; connection = undefined; proofPending = false; this.grantLease = undefined
+        }, { once: true })
       }, state => { if (this.ended !== 'failed') this.ended = state; binding = undefined; connection = undefined; proofPending = false; this.grantLease = undefined }, lifetime.signal,
       this.plan.traceWorkspaceRequests === true ? stage => logTrace('Workspace carrier encrypted stage=%s', stage) : undefined)
       return close

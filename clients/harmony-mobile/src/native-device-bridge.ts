@@ -16,6 +16,8 @@ import type { ProductConnection } from './paired-product-transport.ts'
 import { deviceSessionActionSchema } from './device-session-directory.ts'
 import { deviceFollowRequest, deviceHistoryCursorSchema } from './device-carrier-protocol.ts'
 import { workspaceRequestSchema } from './workspace-protocol.ts'
+import { parsePushRegister } from './device-push-protocol.ts'
+import { deviceInteractionRequestSchema } from './device-interaction-protocol.ts'
 
 const route = z.object({ desktopId: z.string().min(1).max(256), profileId: z.literal('desktop'), sessionId: z.string().min(1).max(256) }).strict()
 /** Existing native crypto/socket owner supplies all ports; only public registration and a routing deadline are input JSON. */
@@ -113,7 +115,7 @@ export class NativeDeviceCore implements ProductConnection {
   ticketJson(): string { if (this.receipt === undefined || this.receipt.expiresAt <= this.ports.clock()) throw new Error('native device ticket unavailable'); return JSON.stringify(this.receipt) }
   private active(): DeviceEndpoint { if (this.closed || this.failed || this.receipt === undefined || this.receipt.expiresAt <= this.ports.clock() || this.binding.signal.aborted || this.endpoint === undefined) throw new Error('native device request denied'); return this.endpoint }
   private selected(candidate: unknown) { const value = route.parse(candidate), binding = deviceBindingSchema.parse(JSON.parse(this.registration)); if (value.desktopId !== binding.desktopId) throw new Error('native device route denied'); return value }
-  /** @param idText - native-owned correlation id. @param raw - only metadata, manage, or select/request with an explicit route for Session operations. @returns after encrypted send, never task completion. */
+  /** @param idText - native-owned correlation id. @param raw - native device operation JSON. Session requests carry an explicit route and push registration carries only a token. @returns after encrypted send, never task completion. */
   async request(idText: string, raw: string): Promise<void> {
     const endpoint = this.active(); if (new TextEncoder().encode(raw).length > this.policy.e2e.maxPlaintextBytes) throw new Error('native device packet capacity'); const value = JSON.parse(raw), method = value?.method
     if (method === 'metadata') { const packet = fields(value, ['method', 'argument']); if (packet.argument !== null) throw new Error('native device metadata denied') }
@@ -127,6 +129,8 @@ export class NativeDeviceCore implements ProductConnection {
     else if (method === 'manage') deviceSessionActionSchema.parse(fields(value, ['method', 'action']).action)
     else if (method === 'creation-options') fields(value, ['method'])
     else if (method === 'workspace') workspaceRequestSchema.parse(fields(value, ['method', 'argument']).argument)
+    else if (method === 'push-register') parsePushRegister({ token: fields(value, ['method', 'token']).token })
+    else if (method === 'interactions' || method === 'interaction-decide') deviceInteractionRequestSchema.parse(value)
     else throw new Error('native device method denied')
     await endpoint.send(jsonPayload({ kind: 'request', id: text(idText), value }))
   }

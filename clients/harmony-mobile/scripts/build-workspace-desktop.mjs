@@ -35,6 +35,11 @@ const built = await esbuild.build({ entryPoints: Object.fromEntries(entries.map(
   outdir: join(stage, 'lib'), bundle: true, platform: 'node', format: 'esm', target: 'node22', external: ['@deepseek-ai/*', 'ws', 'zod'],
   tsconfig: await projectionTsconfig(client, root), absWorkingDir: root, metafile: true, legalComments: 'linked' })
 const sourceInputs = [...browser.sourceInputs]
+for (const file of ['icon.svg', 'README.md', 'README.zh.md', 'README.i18n.yaml', 'pairing.enabled.example.json', 'test-session.enabled.example.json', 'device.enabled.example.json']) {
+  const source = resolve('desktop-plugin', file), bytes = await readFile(source)
+  await writeFile(join(stage, file), bytes, { flag: 'wx' })
+  sourceInputs.push({ path: source, sha256: createHash('sha256').update(bytes).digest('hex') })
+}
 for (const input of Object.keys(built.metafile.inputs)) {
   const path = resolve(root, input)
   assert.doesNotMatch(path, /replay-profile|replay-host|source-composition|profile-services|host-fixture|native-sdk|phase\d+-fixture/)
