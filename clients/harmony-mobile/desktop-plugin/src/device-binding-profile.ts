@@ -3,6 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from './index.ts'
 import type { PeerScope } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
+import type {} from '@deepseek-ai/dsh-api-settings-controller'
 import type {} from '@deepseek-ai/dsh-api-remote-access'
 import type {} from '@deepseek-ai/dsh-app-boot'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
@@ -35,7 +36,7 @@ export function deviceProfileSessionPorts(ctx: Context): DeviceBindingSessionPor
     creationOptions: async signal => {
       desktop(); signal.throwIfAborted()
       const registry = ctx.get('agentPresets'), roster = registry === undefined ? undefined : await registry.remoteExportList()
-      const catalog = await ctx.sessionController.modelCatalog()
+      const catalog = await ctx.modelController.catalog()
       signal.throwIfAborted()
       return {
         presets: roster?.presets.filter(row => row.broken === undefined)
@@ -52,7 +53,7 @@ export function deviceProfileSessionPorts(ctx: Context): DeviceBindingSessionPor
       if (action.action === 'create') {
         const requestedModel = action.model
         if (requestedModel !== undefined) {
-          const catalog = await ctx.sessionController.modelCatalog()
+          const catalog = await ctx.modelController.catalog()
           const model = catalog.groups.find(group => group.id === requestedModel.provider)?.models.find(row => row.id === requestedModel.model)
           if (model === undefined || requestedModel.reasoningEffort !== undefined
             && !model.reasoning?.efforts.some(effort => effort.id === requestedModel.reasoningEffort)) {

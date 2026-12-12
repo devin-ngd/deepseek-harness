@@ -6,11 +6,12 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-cmdline'
 import type {} from '@deepseek-ai/dsh-client-modules'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
+import type {} from '@deepseek-ai/dsh-api-settings-controller'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import { installLlmReplay } from '@deepseek-ai/dsh-llm-replay'
 
 /** Capabilities are required before the launcher's successful-startup callback. */
-export const inject = ['appReady', 'appExit', 'llm', 'sessionController', 'sessionPersistence', 'agentPresets', 'clientModules']
+export const inject = ['appReady', 'appExit', 'llm', 'sessionController', 'modelController', 'sessionPersistence', 'agentPresets', 'clientModules']
 /** @param ctx - copied installed services in an isolated profile. */
 export function apply(ctx: Context): void {
   const world = process.env.DSH_HARMONY_WORKSPACE_INSTALLED_WORLD
@@ -24,9 +25,9 @@ export function apply(ctx: Context): void {
       try {
         assert.equal(typeof ctx.clientModules.fetchBundle, 'function', 'Installed Client Modules must serve standard bundles')
         assert.equal(typeof ctx.clientModules.graph, 'function')
-        assert.equal(typeof ctx.sessionController.modelCatalog, 'function')
+        assert.equal(typeof ctx.modelController.catalog, 'function')
         assert.equal(typeof ctx.sessionController.compareAndSelectModel, 'function')
-        const catalogue = await ctx.sessionController.modelCatalog(), presets = await ctx.agentPresets.remoteExportList()
+        const catalogue = await ctx.modelController.catalog(), presets = await ctx.agentPresets.remoteExportList()
         const session = await ctx.sessionController.create({ cwd: world })
         const before = await ctx.sessionController.readModelSelection({ sessionId: session.sessionId })
         const selected = await ctx.sessionController.compareAndSelectModel({ sessionId: session.sessionId, expectedSelectionRevision: before.selectionRevision,

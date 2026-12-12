@@ -66,7 +66,7 @@ const settings = z.object({ enabled: z.literal(true), desktopId: identifier, dev
 export type DeviceCommandOptions = z.infer<typeof settings>
 /** Default-disabled normal product entry. */
 export const name = '@deepseek-ai/dsh-experimental-harmony-mobile/device'
-const required = ['commands', 'userQuestions', 'connection', 'agents', 'sessionController', 'sessionPersistence', 'credentials', 'authorization', 'remoteAccess', 'profileContext', 'typert', 'typertGateway', 'richInline', 'workspaceRegistry', 'storageDomain'] as const
+const required = ['commands', 'userQuestions', 'connection', 'agents', 'sessionController', 'modelController', 'sessionPersistence', 'credentials', 'authorization', 'remoteAccess', 'profileContext', 'typert', 'typertGateway', 'richInline', 'workspaceRegistry', 'storageDomain'] as const
 /** Wait for original services and isolated credentials before registering any command. */
 export const inject = [...required]
 function commandServices(options: DeviceCommandOptions): Array<(typeof required)[number] | 'clientModules'> {

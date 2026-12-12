@@ -8,6 +8,8 @@
 
 [English](README.md) | 中文
 
+DSH 0.3.0-rc.1 通过 `modelController.catalog()` 提供模型目录。手机仍只为新建会话提交选模。离线配置使用原生工具注册表和持久化会话数据。浏览器与 Host 使用同一套窗口化历史读取和保留的富文本投影，浏览器构建不加载 Node 会话头校验。本次升级不改变配对和事件格式。
+
 当前标准插件工作见[工作区实现](../docs/workspace-prototype.md)。原生新建任务选项使用桌面 preset／模型目录，明确选择的模型只写入新 Session。设备入口的可选 `workspace` 配置增加 `workspace-status`、`workspace-allow` 与 `workspace-stop`，标准 API 权限须限时单独确认。完成设备注册后，工作区访问仍需单独开启。未授权或授权已失效时，打开工作区会在调用标准 API 前收到明确拒绝。查询和停止只操作当前内存中的授权，无需打开桌面身份。允许操作经确认后才可打开身份。启用 `workspace` 时，命令与工作区所有者声明 `clientModules` 依赖。仅原生操作可在没有 Web 模块服务时运行。资源、双向流和标准插件图更新使用现有加密设备协议。桌面将准备好的结果交给加密发送器之前，会检查当前工作区授权。设备验票期间已取消或所属连接已失效的工作区请求不会进入执行。撤销工作区不取消桌面已接受的任务。`workspace.wire.maxBodyBytes` 在读取资源前预留容量，须覆盖 `channel.maxResponseBytes`，且不能超过 `wire.maxBufferedBytes`。已验证的环境与待验收项见[审查证据](../docs/workspace-review.md)。
 
 准备桌面包前先构建 DSH 产物。桌面包构建会把同一版本的 Web 前端放入 `workspace-shell/`。将 `workspace.shell.distIndex` 指向已安装包内的 `workspace-shell/index.html`；归档缺少此文件时，手机工作区无法打开。

@@ -3,7 +3,7 @@ export { assertSessionWireEvent } from '../../../packages/api/session-controller
 export { authoredContent, authoredFences, authoredBlockId } from '../../../packages/experimental/rich-inline/src/shared/authored.ts'
 export { richParts } from '../../../packages/experimental/rich-inline/src/client/markers.ts'
 export { richMarkerIds, isRichValues, typedRichValuesValid, canonicalRichJson } from '@deepseek-ai/dsh-rich-inline/validate'
-export { SurfaceManager } from '@deepseek-ai/dsh-session/surface'
+export { SurfaceManager } from '../../../packages/core/session-store/src/surface.ts'
 export { SessionLogOffset, SessionSeq, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session/types'
 export { KNOWN_SESSION_EVENT_TYPES, MESSAGE_PROJECTION_EVENT_TYPES } from '../../../packages/core/session/src/known-event-types.ts'
 export { guestSdk } from '../../../packages/experimental/rich-inline/src/client/guest-sdk.ts'

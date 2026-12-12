@@ -5,7 +5,7 @@ import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type {} from '@deepseek-ai/dsh-commands'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-tools'
-import { NativeToolExecutor } from '@deepseek-ai/dsh-tool-executor-native'
+import { NativeToolRegistry } from '@deepseek-ai/dsh-tool-registry-native'
 import { LlmAdapter, HarnessError, OfflineReplayCounter, ToolCallId, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { z } from 'zod'
 import { randomUUID } from 'node:crypto'
@@ -69,7 +69,7 @@ class TestRun {
     agent.ctx.tools.restrict({ allow: ['rich_inline_complete'] })
     agent.ctx.on('llm/stream', (options, next) => { if (options.sessionId === agent.id) this.guard(options); return next() }, { prepend: true })
     agent.ctx.on('tools/pre-execute', async (exec, next) => { this.check(); if (exec.name !== 'rich_inline_complete') throw new MobileTestError('tool'); return next() }, { prepend: true })
-    agent.ctx.tools.setExecutor(new NativeToolExecutor(agent.ctx))
+    agent.ctx.tools.setRoot(new NativeToolRegistry())
   }
   async close(): Promise<void> { this.closed = true; this.agent.cancel({ kind: 'hook', reason: 'Mobile link test entry closed; this test Session remains blocked.' }); await this.agent.whenIdle() }
 }

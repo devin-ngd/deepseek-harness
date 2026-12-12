@@ -30,6 +30,8 @@ export async function projectionPaths(project, root) {
   const sha = digest.resolve('@noble/hashes/sha2.js'), utils = digest.resolve('@noble/hashes/utils.js')
   const installed = JSON.parse(await readFile(resolve(sha, '../package.json'), 'utf8'))
   assert.equal(installed.version, spec.digestVersion)
+  // Retained interpreters import only SessionMessageProjection from the former surface subpath.
+  paths['@deepseek-ai/dsh-session/surface'] = paths['@deepseek-ai/dsh-session']
   paths.ws = [installedWebSocket(root).types]
   paths['mdast-util-from-markdown'] = [join(dirname(require.resolve('mdast-util-from-markdown')), 'index')]
   const playwrightManifest = require.resolve('playwright/package.json', { paths: [join(root, 'node_modules/.pnpm')] })
@@ -44,6 +46,7 @@ export async function projectionTsconfig(project, root) {
   const path = join(project, '.build/projection.tsconfig.json')
   await mkdir(join(project, '.build'), { recursive: true })
   const paths = await projectionPaths(project, root)
+  paths['@deepseek-ai/dsh-session'] = [join(project, 'scripts/session-surface-browser.ts')]
   await writeFile(path, JSON.stringify({ extends: join(root, 'tsconfig.base.json'), compilerOptions: { paths }, include: [resolve(root).replaceAll('\\', '/') + '/**/*', dirname(paths['@deepseek-ai/dsh-rich-inline/message-projections'][0]).replaceAll('\\', '/') + '/**/*'] }, null, 2) + '\n')
   return path
 }

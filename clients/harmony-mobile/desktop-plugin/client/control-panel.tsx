@@ -1,7 +1,7 @@
 /** Fixed Session controls; the renderer owns all external subscriptions. */
 import { useState } from 'react'
-import { closeTopModal } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import { closeTopModal } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ControlInjection } from './control-panel-entry.ts'
 import { controlCommands, type ControlSnapshot } from './control-model.ts'
 import css from './control-panel.module.css'

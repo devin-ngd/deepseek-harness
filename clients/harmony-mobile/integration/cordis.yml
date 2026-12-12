@@ -2,6 +2,7 @@
 - name: cordis:llm
 - name: cordis:extensions
 - name: cordis:sessions
+- name: cordis:sessionData
 - name: cordis:projections
 - name: cordis:agents
 - name: cordis:systemPrompt
@@ -11,8 +12,6 @@
 - name: cordis:tools
 - name: cordis:nativeTools
 - name: cordis:agentLoop
-  config:
-    agents: []
 - name: cordis:storage
 - name: cordis:storageJson
   config:
@@ -41,9 +40,8 @@
   config:
     provider: rich-inline-replay
     model: rich-inline-fixed
+- name: cordis:modelController
 - name: cordis:sessionController
-  config:
-    nativeOpen: false
 - name: cordis:richInline
   config:
     activePresets: []

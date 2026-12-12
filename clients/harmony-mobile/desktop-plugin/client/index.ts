@@ -4,7 +4,7 @@ import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-client-ui-commands/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
-import type {} from '@deepseek-ai/dsh-client-ui-slots'
+import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import { publicFeedback } from './feedback.ts'
 import { registerControlPanel } from './control-panel-entry.ts'
 import { registerWorkspaceNavigation } from './workspace-navigation.ts'
@@ -12,7 +12,7 @@ import { registerWorkspaceNavigation } from './workspace-navigation.ts'
 const zh = { failed: 'Harmony 命令未完成。请先核对本机会话和授权状态，再决定是否重试。', unavailable: 'Harmony 命令已返回，但结果格式无法安全显示。请检查此会话的命令记录。' }
 type FeedbackKey = keyof typeof zh
 const en: Record<FeedbackKey, string> = { failed: 'The Harmony command did not complete. Check this local Session and its authorization state before deciding whether to retry.', unavailable: 'The Harmony command returned a result that cannot be displayed safely. Inspect this Session’s command record.' }
-declare module '@deepseek-ai/dsh-client-ui-slots' { interface LocaleNamespaceMap { 'harmony-feedback': FeedbackKey } }
+declare module '@deepseek-ai/dsh-client-ui-slots/client' { interface LocaleNamespaceMap { 'harmony-feedback': FeedbackKey } }
 
 /** Browser entry owned by the private Harmony package. */
 export const name = '@deepseek-ai/dsh-experimental-harmony-mobile/client'

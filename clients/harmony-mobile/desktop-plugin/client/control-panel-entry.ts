@@ -5,7 +5,7 @@ import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
-import type {} from '@deepseek-ai/dsh-client-ui-slots'
+import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import { ControlModel } from './control-model.ts'
 import { ControlPanel, ControlSettings } from './control-panel.tsx'
@@ -33,7 +33,7 @@ const en: Record<ControlLocaleKey, string> = {
   rejected: 'The command did not complete. Check public status first.', unknown: 'The request outcome is unknown. No retry is automatic; inspect status and stop locally.', invalidInput: 'The public reply is invalid or belongs to another window; nothing was submitted.', unavailable: 'The result failed public-field validation; raw output is hidden.', stale: 'The original Session ended; no other Session received the request.',
   uncertain: 'Further changes are locked. Check status and stop the affected workspace grant or local connection.', firstFailure: 'First panel failure:', cleanup: 'Local stop does not revoke relay registration; revoke and verify the temporary route separately.',
 }
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap { 'harmony-controls': ControlLocaleKey }
   interface SlotMap {
     /** Session-bound controls inside the Harmony settings section. */
