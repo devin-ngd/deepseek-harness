@@ -416,6 +416,12 @@ interface SystemSurfaceNode {
 interface SessionSurface {
   /** Current surface event sequences in model-visible order. */
   readonly nodes: readonly SessionSeq[]
+  /**
+   * Read the canonical log event at a current surface position.
+   * @param position - Zero-based index in the current surface order.
+   * @returns The event at that position, or undefined if the position is absent.
+   */
+  eventAtPosition(position: number): SessionEvent | undefined
   /** Current system nodes in surface order, scanned from the surface on each read; citations do not affect membership. */
   readonly systemNodes: readonly SystemSurfaceNode[]
   /** Monotonic count of committed positional replacements. */
@@ -519,6 +525,27 @@ interface Session {
   readonly firstLifecycleSeq: SessionLogOffset
 
   /**
+   * Read bounded pages from one fixed prefix of this Session's append-only log.
+   * The ending offset is captured at the call, not when iteration begins. Later
+   * appends are excluded. Each page contains detached, deeply frozen event
+   * copies; their object identities do not identify canonical log objects.
+   * Between pages, the reader yields to the event loop and observes cancellation.
+   * @param options - page size, optional range, and cancellation.
+   * @returns a single-use asynchronous iterable of frozen event arrays in sequence order.
+   * @throws when the page size or requested range is invalid, or the signal is already aborted.
+   *   Iteration rejects if an event cannot be copied as lossless JSON or cancellation occurs.
+   */
+  readHistoryPages(options: SessionHistoryReadOptions): AsyncIterable<readonly SessionEvent[]>
+
+  /**
+   * Read one selected value per event in a fixed history range, yielding between pages.
+   * @param options - event count per page, optional range, and cancellation.
+   * @param select - synchronous, side-effect-free selector. Borrow the event only for this call.
+   * @returns frozen pages of structured clones of the selected values. Unselected fields need not be cloneable.
+   */
+  readHistoryValues<T>(options: SessionHistoryReadOptions, select: (event: SessionEvent) => T): AsyncIterable<readonly T[]>
+
+  /**
    * Return the immutable event stored at one exact sequence number.
    * @deprecated Existing logic may remain unmigrated for now, but new calls are prohibited.
    * See the [Agent Note](../../../../.agents/notes/implemented/architecture/2026-09-09-deprecate-synchronous-session-event-reads.md).
@@ -569,15 +596,6 @@ interface Session {
   /** Current event while synchronously notifying a batch's observers. */
   readonly currentBatchPublication: SessionEvent | undefined
 
-  /**
-   * Observe future nonempty commits on this exact Session, including independent appends.
-   * Each callback starts synchronously after log and surface acceptance and before store
-   * event observers. Reentrant appends are rejected. Listener failures are reported
-   * without rolling back the commit or interrupting other observers.
-   * @param listener - receives the frozen group in sequence order, once per append.
-   * @param signal - abort to unsubscribe. An already aborted signal installs no listener.
-   */
-  onCommit(listener: (events: readonly SessionEvent[]) => void | Promise<void>, signal: AbortSignal): void;
   /**
    * Append consecutive events together after validating every candidate and dispatch.
    * Observers read the complete committed log and final message surface.
@@ -637,12 +655,6 @@ interface Session {
     ...opts: T extends SurfaceEventType ? [opts: SurfaceIntent<T>] : []
   ): SessionEvent<T>
 
-  /**
-   * Check whether this Session stores the supplied event object at its sequence.
-   * @param event - event supplied by an observer.
-   * @returns true only for the canonical object, including an earlier committed event.
-   */
-  containsEvent(event: SessionEvent): boolean;
   /**
    * The {@link EpochHeader} in force after the log's last header event — the
    * header the NEXT request will be compared against — or undefined before
@@ -728,6 +740,25 @@ declare class Session implements SessionInterface {
       options: SessionConstructionOptions & { readonly projections?: readonly SessionMessageProjection[] },
     ): Session;
   /**
+   * Read bounded pages from one fixed prefix of this Session's append-only log.
+   * The ending offset is captured at the call, not when iteration begins. Later
+   * appends are excluded. Each page contains detached, deeply frozen event
+   * copies; their object identities do not identify canonical log objects.
+   * Between pages, the reader yields to the event loop and observes cancellation.
+   * @param options - page size, optional range, and cancellation.
+   * @returns a single-use asynchronous iterable of frozen event arrays in sequence order.
+   * @throws when the page size or requested range is invalid, or the signal is already aborted.
+   *   Iteration rejects if an event cannot be copied as lossless JSON or cancellation occurs.
+   */
+  readHistoryPages(options: SessionHistoryReadOptions): AsyncIterable<readonly SessionEvent[]>;
+  /**
+   * Read one selected value per event in a fixed history range, yielding between pages.
+   * @param options - event count per page, optional range, and cancellation.
+   * @param select - synchronous, side-effect-free selector. Borrow the event only for this call.
+   * @returns frozen pages of structured clones of the selected values. Unselected fields need not be cloneable.
+   */
+  readHistoryValues<T>(options: SessionHistoryReadOptions, select: (event: SessionEvent) => T): AsyncIterable<readonly T[]>;
+  /**
      * Return the immutable event stored at one exact sequence number.
      * @deprecated Existing logic may remain unmigrated for now, but new calls are prohibited.
      * See the [Agent Note](../../../../.agents/notes/implemented/architecture/2026-09-09-deprecate-synchronous-session-event-reads.md).
@@ -809,8 +840,6 @@ declare class Session implements SessionInterface {
   toolHistory(): ToolHistory;
   deriveMessages(): Message[];
   deriveEventMessage(event: SessionEvent): Message | null;
-  /** Borrowed interpreters for incremental replay of this Session; their registering fibers own removal. */
-  get messageProjections(): readonly SessionMessageProjection[];
 }
 ```
 
@@ -1234,6 +1263,44 @@ resolveAgent(sessionId: SessionId): Promise<ApiSessionAgentResult>
 @Remote('selectModel') selectModel(request: SessionSelectModelRequest): Promise<SessionSelectModelValue>
 
 /**
+ * Read native selection and its event revision for a trusted Host caller.
+ * Resolves or resumes an ordinary Session without a model request; not exposed through Remote.
+ * @param request - ordinary Session identity.
+ * @returns the native next-request selection and last model/selection seq, or -1 before any selection.
+ * @throws RemoteError when the Session cannot resolve to a live ordinary Agent.
+ */
+readModelSelection(request: SessionReadModelSelectionRequest): Promise<SessionModelSelectionSnapshot>
+
+/**
+ * Read native selection from a trusted Host caller's exact live Agent.
+ * @param agent - registered ordinary Agent; never resolved or replaced by this call.
+ * @returns the current native selection and explicit selection event revision.
+ * @throws RemoteError when the Agent is no longer current or belongs to subagent routing.
+ */
+readModelSelectionForAgent(agent: Agent): SessionModelSelectionSnapshot
+
+/**
+ * Install a temporary native selection only while its event revision matches.
+ * Host-only; validates the available catalog and exact route capabilities, serializes with
+ * native selection changes, and rechecks revision at the synchronous selection append.
+ * Never saves a deployment default. Callers own feature-specific authorization and restoration.
+ * @param request - ordinary Session identity, expected revision, and complete requested selection.
+ * @returns applied false with current state on conflict; applied true with the new event seq on commit.
+ * @throws RemoteError on resolution, stale Agent, or model validation failure, without a selection commit.
+ */
+compareAndSelectModel(request: SessionCompareAndSelectModelRequest): Promise<SessionCompareAndSelectModelValue>
+
+/**
+ * Apply the Host-only comparison to an exact Agent, without asynchronous identity resolution.
+ * The Agent must remain current through serial validation and the final commit check.
+ * @param agent - registered ordinary Agent whose native selection the caller owns temporarily.
+ * @param request - expected selection revision and complete requested selection.
+ * @returns applied false with current state on conflict, otherwise the newly committed selection and revision.
+ * @throws RemoteError on stale identity or model validation failure, without a selection commit.
+ */
+compareAndSelectModelForAgent( agent: Agent, request: Omit<SessionCompareAndSelectModelRequest, 'sessionId'>, ): Promise<SessionCompareAndSelectModelValue>
+
+/**
  * Rename one Session after explicitly resuming it.
  * @param request - Session identity and proposed title.
  * @returns the accepted title and durable event sequence.
@@ -1536,8 +1603,7 @@ announce(session: Session): void
  * and one spelling.
  * @param session - the session whose buffered events must reach durable storage.
  * @returns whether at least one durability listener participated, after every
- *   listener has settled successfully. This does not establish that a write
- *   handle exists for the session or that its events were persisted.
+ *   listener has settled successfully.
  * @throws the first registered listener failure after every listener settles.
  */
 flush(session: Session): Promise<boolean>

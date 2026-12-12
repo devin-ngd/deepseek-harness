@@ -105,20 +105,6 @@ interface ProjectionDefinition<K extends string, S> {
    * equivalence before retaining a version; schema acceptance alone is insufficient.
    */
   stateVersion: number
-  /**
-   * Predecessor-row salvage for the zero-I/O read (`viewCheckpoint` only):
-   * map a state folded under an older `stateVersion` — revalidated against
-   * the current `stateSchema` before the call — to the current semantics, or
-   * return `undefined` when the old state cannot decide the current one,
-   * leaving the key absent so a fuller read path refolds it. The hook also
-   * sees rows a newer version left behind (a downgrade), so it must answer
-   * only the versions it understands. Fold seeding (`restoreFloor`/`restore`)
-   * never consults this hook.
-   * @param state - schema-valid state produced by a non-current unit version.
-   * @param version - the `stateVersion` that folded `state`.
-   * @returns the equivalent current state, or `undefined` when undecidable.
-   */
-  migrate?: (this: void, state: NoInfer<S>, version: number) => NoInfer<S> | undefined
 }
 ```
 
@@ -345,16 +331,6 @@ checkpointRowsFor(data: ReadonlySessionData): CheckpointRows | undefined
 checkpointRowsForHeader(header: SessionHeader, options?: CachedSnapshotOptions): CheckpointRows | undefined
 
 /**
- * Prepare each registered unit independently from a matching checkpoint and
- * the complete canonical log of an unpublished Session. Unit failures remain
- * scoped to that unit's later reads and live drive.
- * @param session - exact unpublished Session.
- * @param events - active canonical cut supplied by SessionStore.prepare.
- * @throws if the cut is not from this Session's active preparation callback.
- */
-prepare(session: Session, events: readonly SessionEvent[]): void
-
-/**
  * Durably checkpoint one live session NOW (all mandatory points call
  * this; tests and carriers may too). The state cut is read from
  * `sessionData` at this boundary: one row per key with a `stateVersion`,
@@ -401,14 +377,6 @@ register<K extends keyof SessionProjectionMap, S>( definition: Omit<ProjectionDe
  * @returns an awaitable yielding a ready handle; the callable runtime value is deprecated.
  */
 register<K extends string, S>( definition: ProjectionDefinition<K, S> & { key: Exclude<K, keyof SessionProjectionMap> }, ): Promise<ProjectionHandle<S>>
-
-/**
- * Register a host-only unit whose live and independent Sessions are prepared
- * explicitly before reading. Await registration before exposing its reader.
- * @param definition - host-only projection definition.
- * @returns a handle with asynchronous Session preparation.
- */
-registerPrepared<K extends string, S>( definition: ProjectionDefinition<K, S> & { key: Exclude<K, keyof SessionProjectionMap>; wire?: never }, ): Promise<PreparedProjectionHandle<S>>
 
 /**
  * Subscribe to the change feed. The registration is an effect on the
