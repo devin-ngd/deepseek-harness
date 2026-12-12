@@ -1,5 +1,5 @@
 /** Bounded command phases retain the first exception while every owned cleanup is attempted. */
-export type DeviceCommandStage = 'operation' | 'identity-open' | 'owner-create' | 'transport-stop' | 'binding-read' | 'route-read' | 'profile-provider' | 'transport-policy' | 'relay-provider' | 'product-activate' | 'journal-open' | 'executor-mount' | 'relay-mount'
+export type DeviceCommandStage = 'operation' | 'identity-open' | 'owner-create' | 'transport-stop' | 'binding-read' | 'route-read' | 'profile-provider' | 'notifier-create' | 'transport-policy' | 'relay-provider' | 'product-activate' | 'journal-open' | 'executor-mount' | 'relay-mount'
 /** The original cause stays local; cleanup messages and payloads never enter public diagnostics. */
 export class DeviceCommandStepError extends Error {
   /** @param stage - closed local phase. @param cause - first failed operation. @param cleanupFailed - at least one owned cleanup rejected. */

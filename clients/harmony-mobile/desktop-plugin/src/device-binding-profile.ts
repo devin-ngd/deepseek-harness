@@ -181,6 +181,18 @@ export class DeviceBoundProfileChannel {
     if (this.closed || this.peer === undefined || this.route?.sessionId !== route.sessionId || this.route.desktopId !== route.desktopId || route.profileId !== 'desktop') throw new LinkError('scope-denied')
     return this.peer
   }
+  /** @param sessionId - exact selected Session. @param signal - carrier request lifetime. @param execute - Host-only interaction operation. @returns its result under the current authenticated selection. */
+  interaction<T>(sessionId: string, signal: AbortSignal, execute: (active: () => boolean) => Promise<T>): Promise<T> {
+    const route = this.route
+    if (route === undefined || route.sessionId !== sessionId) return Promise.reject(new LinkError('scope-denied'))
+    const peer = this.selectedPeer(route)
+    return this.owner.run(this.transport, this.ticket, route.profileId, sessionId, 'session.sync', async lifetime => {
+      const active = () => !this.closed && this.peer === peer && this.route === route && !signal.aborted
+        && !lifetime.aborted && !peer.signal.aborted && this.ticket.expiresAt > Date.now()
+      if (!active()) throw new LinkError('scope-denied')
+      return execute(active)
+    })
+  }
   /** Read older canonical records under the current Session's existing sync authorization. */
   history(route: DeviceSessionRoute, beforeSeq: number, throughSeq: number, policy: HistoryPagePolicy, signal: AbortSignal) {
     const peer = this.selectedPeer(route)

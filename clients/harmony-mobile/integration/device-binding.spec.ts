@@ -1,4 +1,5 @@
 /** Real normal SessionController/Gateway/rich executor composition with only fixed keys and isolated public MemoryCredentials. */
+import { Context } from '@deepseek-ai/cordis'
 import { it, expect, vi } from 'vitest'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
@@ -57,7 +58,8 @@ import type { E2EDiagnostic } from './e2e-socket.ts'
 import { RoomBroker } from '../standalone-relay/src/room-broker.ts'
 import { resolveBrokerPolicy } from '../standalone-relay/src/broker-policy.ts'
 import { RelayRooms } from './relay-core.ts'
-import { FixturePort } from './phase39-fixture.ts'
+import type { PairedRelayPorts } from '../src/paired-relay.ts'
+import { FixturePort, ports as memoryPorts } from './phase39-fixture.ts'
 import { relayProofBytes } from '../src/relay-control-protocol.ts'
 import { DeviceBoundProfileChannel, DeviceBindingProfileProvider, deviceProfileSessionPorts } from '../desktop-plugin/src/device-binding-profile.ts'
 import * as Desktop from '../desktop-plugin/src/index.ts'
@@ -185,6 +187,7 @@ it('paired endpoint control publishes, replaces and expires live addresses witho
   })
   try {
     expect((await change('phone', null)).candidates).toBeNull()
+    expect(readDesktopEndpoints({ wlanInterface: names.wlanInterface }, 17847, interfaces('192.168.60.10', '100.64.7.20'))).toEqual({ wlan: '192.168.60.10', tailnet: null, port: 17847 })
     const first = readDesktopEndpoints(names, 17847, interfaces('192.168.60.10', '100.64.7.20'))
     await change('desktop', first)
     expect((await change('phone', null)).candidates).toEqual(first)
@@ -296,6 +299,81 @@ async function fixture(label: string, identity = { desktopId: 'normal-binding-de
   const connect = async () => { const challenge = await owner.challenge(server), proof = await client.connectionProof(native, phone, JSON.stringify(challenge)), ticket = await owner.authenticate(server, proof); await client.ticket(native, phone, ticket); return ticket }
   return { ctx, world, authority, native, storage, owner, policy, bind, connect, server, phone, client, abort, legacy, close: async () => { abort.abort(); client.close(); await owner.close(); await ctx.fiber.dispose() } }
 }
+it('accepts LAN and WSS without Tailnet and rejects a partial Tailnet ACL', async () => {
+  const options = JSON.parse(await readFile(new URL('../desktop-plugin/device.enabled.example.json', import.meta.url), 'utf8'))
+  const ctx = new Context()
+  try {
+    for (const lan of [{ port: 17847 }, { port: 17847, rendezvous: { wlanInterface: 'WLAN' } }]) {
+      await expect(DeviceCommand.apply(ctx, { ...options, lan })).resolves.toBeUndefined()
+    }
+    await expect(DeviceCommand.apply(ctx, { ...options, lan: { port: 17847, rendezvous: { tailnetInterface: 'mesh' } } })).rejects.toThrow()
+  } finally { await ctx.fiber.dispose() }
+})
+
+it.each(['lan', 'relay', 'both'] as const)('dual listeners issue one original binding ticket over %s', async mode => {
+  const f = await fixture('dual-' + mode)
+  const record = await f.bind(), pairId = deviceRelayPairId(record), expiresAt = Date.now() + 60000
+  const policy = JSON.parse(await readFile(new URL('../product.config.json', import.meta.url), 'utf8')).relay
+  const { maxRooms, pairTimeoutMs, maxFrameBytes, maxBufferedBytes, maxFrames, idleTimeoutMs } = hostConfig
+  const rooms = new RelayRooms(f.authority, { maxRooms, maxRoomTtlMs: 10000, pairTimeoutMs, maxFrameBytes, maxBufferedBytes, maxFrames, idleTimeoutMs }, Date.now)
+  const brokerPolicy = resolveBrokerPolicy({ ...hostConfig.broker, roomTtlMs: 10000, challengeTtlMs: 5000,
+    pairs: [{ pairId, epoch: record.epoch, desktopPublicSpki: record.desktopPublicSpki, phonePublicSpki: record.phonePublicSpki, expiresAt, revoked: false }] })
+  if (!brokerPolicy.enabled) throw new Error('fixture broker disabled')
+  const broker = new RoomBroker(f.authority, rooms, brokerPolicy, record.audience, Date.now, fixtureSource())
+  const crypto = (role: 'desktop' | 'phone') => ({
+    signer: role === 'desktop' ? desktopKey : phoneKey, remotePublicSpki: role === 'desktop' ? phoneKey.publicSpki : desktopKey.publicSpki,
+    primitives: nodeE2EPrimitives, clock: Date.now, scheduler: { after(ms: number, callback: () => void) { const timer = setTimeout(callback, ms); return () => clearTimeout(timer) } },
+    agreement: async () => ({ key: freshNodeAgreement(), nonce: Buffer.alloc(32, role === 'desktop' ? 1 : 2) }),
+  })
+  const dataPair = () => {
+    const pair = memoryPorts()
+    for (const port of [pair.client, pair.server]) {
+      const deliver = (bytes: Uint8Array, binary: boolean) => setImmediate(() => {
+        if (!port.closed) for (const callback of port.remote!.frames) callback(bytes, binary)
+      })
+      port.send = bytes => { deliver(bytes.slice(), true) }
+      port.ready = () => { deliver(Buffer.from('{"relay":"ready","v":1}'), false) }
+    }
+    return pair
+  }
+  const relayPorts = (role: 'desktop' | 'phone'): PairedRelayPorts => {
+    const pair = memoryPorts()
+    setImmediate(() => { if (!pair.server.closed) broker.attach(pairId, role, pair.server) })
+    return { ...crypto(role), control: pair.client, data: async lease => {
+      const data = dataPair()
+      rooms.claim(lease.receipt.room, role, lease.receipt.token).attach(data.server)
+      return data.client
+    } }
+  }
+  const lan = dataPair(), incoming = Promise.withResolvers<FixturePort>()
+  const direct = (role: 'desktop' | 'phone'): DeviceLanPorts => ({ ...crypto(role), lan: {
+    open: async () => { if (role === 'desktop') return incoming.promise; incoming.resolve(lan.server); return lan.client },
+    close: async () => { incoming.resolve(lan.server); lan.server.terminate() },
+  } })
+  const trust = { pairId, epoch: record.epoch, role: 'desktop' as const, audience: record.audience,
+    credentialId: p256CredentialId(desktopKey.publicSpki), expiresAt }
+  const options = { enabled: true, desktopId: record.desktopId, profileId: 'desktop' }, provider = new DeviceBindingProfileProvider(f.ctx, Date.now)
+  const desktop = new DeviceBindingDesktopRelay(f.owner, provider, { paired: record, desktopId: record.desktopId,
+    isRouteCurrent: async () => true, trust, policy, limits: Desktop.resolveOptions(options, Date.now).limits,
+    openPorts: () => ({ listeners: [() => direct('desktop'), () => relayPorts('desktop')], reconnectMs: 500 }) })
+  const issued = vi.spyOn(f.owner, 'authenticate'), phones: NativeDeviceCore[] = []
+  let stop: (() => Promise<void>) | undefined
+  try {
+    stop = await desktop.mount(f.ctx)
+    if (mode !== 'relay') phones.push(new NativeDeviceCore(JSON.stringify(record), expiresAt, policy, direct('phone'), () => {}, () => {}, undefined))
+    if (mode !== 'lan') phones.push(new NativeDeviceCore(JSON.stringify(record), expiresAt, policy, relayPorts('phone'), () => {}, () => {}, undefined))
+    await Promise.all(phones.map(phone => phone.initialize()))
+    const winner = await Promise.any(phones.map(async phone => { await phone.ready(); return phone }))
+    expect(JSON.parse(winner.ticketJson())).toMatchObject({ bindingId: record.bindingId, epoch: record.epoch })
+    expect(issued).toHaveBeenCalledTimes(1)
+    expect(await f.owner.publicRecord(f.authority)).toEqual(record)
+  } finally {
+    await Promise.all(phones.map(phone => phone.close()))
+    await stop?.()
+    broker.close(); rooms.close(); await provider.close(); await f.close()
+  }
+})
+
 function routeMemory() { let raw: string | null = null; return { read: async () => raw, write: async (next: string) => { raw = next }, close: async () => {} } }
 function routesFor(f: Awaited<ReturnType<typeof fixture>>, label: string): DeviceRouteOwner { let count = 0; return new DeviceRouteOwner(f.authority, 'desktop', async () => { const value = await f.owner.publicRecord(f.authority); if (value === null) throw new Error('fixture binding absent'); return value }, new CredentialDeviceRouteStorage(f.ctx, f.policy.desktopId, f.policy.deviceId), desktopKey, nodeE2EPrimitives, Date.now, { id: () => label + '-' + ++count, nonce: () => Buffer.alloc(32, count + 40).toString('base64url') }) }
 // This Windows composition substitutes directory sync only. Linux crash durability remains separate acceptance.
@@ -395,6 +473,34 @@ it('actual desktop catalogue includes future Sessions and reuses the narrow Gate
     f.ctx.llm.assertZeroRealCalls()
   } finally { await channel?.close(); await f.close() }
 })
+it('admits interaction only for the selected Session and withdraws it on selection change or cancellation', async () => {
+  const f = await fixture('binding-interaction-selection'); let channel: DeviceBoundProfileChannel | undefined
+  try {
+    const first = id<'SessionId'>('interaction-selection-first'), second = id<'SessionId'>('interaction-selection-second')
+    await f.ctx.sessionController.create({ sessionId: first, cwd: f.world })
+    await f.ctx.sessionController.create({ sessionId: second, cwd: f.world })
+    await f.bind()
+    const ticket = await f.connect(), provider = new DeviceBindingProfileProvider(f.ctx, Date.now)
+    const options = { enabled: true, desktopId: f.policy.desktopId, profileId: 'desktop', journalMode: 'create' as const }
+    await f.ctx.plugin(Desktop, options)
+    channel = new DeviceBoundProfileChannel(f.ctx, f.owner, provider, f.server, ticket, Desktop.resolveOptions(options, Date.now).limits)
+    const signal = new AbortController()
+    await expect(channel.interaction(first, signal.signal, async () => true)).rejects.toThrow()
+    await channel.select({ desktopId: f.policy.desktopId, profileId: 'desktop', sessionId: first })
+    await expect(channel.interaction(second, signal.signal, async () => true)).rejects.toThrow()
+    expect(await channel.interaction(first, signal.signal, async active => active())).toBe(true)
+    const entered = Promise.withResolvers<() => boolean>(), release = Promise.withResolvers<void>()
+    const operation = channel.interaction(first, signal.signal, async active => { entered.resolve(active); await release.promise; return active() })
+    const active = await entered.promise
+    await channel.select({ desktopId: f.policy.desktopId, profileId: 'desktop', sessionId: second })
+    expect(active()).toBe(false)
+    release.resolve()
+    expect(await operation).toBe(false)
+    signal.abort()
+    await expect(channel.interaction(second, signal.signal, async () => true)).rejects.toThrow()
+  } finally { await channel?.close(); await f.close() }
+})
+
 it('actual desktop directory reports list state and manages Sessions through the desktop services without a model', async () => {
   const f = await fixture('binding-directory-manage'); let channel: DeviceBoundProfileChannel | undefined
   try {
@@ -460,7 +566,7 @@ it.each([
     const first = id<'SessionId'>('encrypted-first'), second = id<'SessionId'>('encrypted-second')
     await f.ctx.sessionController.create({ sessionId: first, cwd: f.world }); await f.ctx.sessionController.create({ sessionId: second, cwd: f.world })
     const largeHistory = f.ctx.sessions.get(second)!
-    for (let step = 1; step <= 50; step++) largeHistory.append('assistant/message', { turn: 1, step, stream: [], message: createAssistantMessage({ content: [{ type: 'text', text: 'large-history-' + step + ' ' + 'x'.repeat(62000) }], source: { provider: 'fixed', model: 'fixed' } }) }, { surfaceOp: 'append' })
+    for (let step = 1; step <= 50; step++) largeHistory.append('assistant/message', { turn: step, step, stream: [], message: createAssistantMessage({ content: [{ type: 'text', text: 'large-history-' + step + ' ' + 'x'.repeat(62000) }], source: { provider: 'fixed', model: 'fixed' } }) }, { surfaceOp: 'append' })
     const base = JSON.parse(await readFile(new URL('../product.config.json', import.meta.url), 'utf8')), policy = { ...base.core, enabled: true, commandPrefix: 'encrypted-native', transport: { ...base.core.transport, timeoutMs: 10000 } }, phoneBudgets = { ...base.relay, maxProofs: 64, maxChallengeTtlMs: 10000, maxRoomTtlMs: 60000, handshakeMs: 10000 }, budgets = { ...phoneBudgets, e2e: { maxFrameBytes, maxPlaintextBytes, maxFrames: 4096 } }, expiresAt = Date.now() + 120000
     const scheduler = { after: (ms: number, callback: () => void) => { const timer = setTimeout(callback, ms); return () => clearTimeout(timer) } }
     let record: string | null = null, storageRead = false, acquisitions = 0, agreement = 10
@@ -507,7 +613,8 @@ it.each([
       expect(audit.some(entry => entry.includes('-closed'))).toBe(false)
       return
     }
-    for (let step = 51; step <= 100; step++) largeHistory.append('assistant/message', { turn: 1, step, stream: [], message: createAssistantMessage({ content: [{ type: 'text', text: 'large-history-' + step + ' ' + 'x'.repeat(125000) }], source: { provider: 'fixed', model: 'fixed' } }) }, { surfaceOp: 'append' })
+    for (let step = 51; step <= 100; step++) largeHistory.append('assistant/message', { turn: step, step, stream: [], message: createAssistantMessage({ content: [{ type: 'text', text: 'large-history-' + step + ' ' + 'x'.repeat(125000) }], source: { provider: 'fixed', model: 'fixed' } }) }, { surfaceOp: 'append' })
+    largeHistory.append('turn/end', { turn: 100, reason: { kind: 'completed' } })
     await app.select(second)
     await vi.waitFor(() => { const view = views.at(-1); expect(view?.selected).toBe(second); expect(view?.messages).toHaveLength(25); expect(view?.error).toBe(''); expect(view?.readOnly).toBe(false) })
     const window = views.at(-1)!, transcript = window.messages.map(message => { const text = (message as { text: string }).text; return text.slice(0, text.indexOf(' ')) })
@@ -951,6 +1058,7 @@ it('paired startup reuses saved devices after retired windows and reconnects wit
         message: createAssistantMessage({ content: [{ type: 'text', text }], source: { provider: 'fixed', model: 'fixed' } }),
       }, { surfaceOp: 'append' })
     }
+    f.ctx.sessions.get(target)!.append('turn/end', { turn: messages.length, reason: { kind: 'completed' } })
     let cachedHistory: string | null = null
     const historyStorage: DeviceHistoryStorage = {
       maxBytes: 1024 * 1024, maxSessions: 2,
