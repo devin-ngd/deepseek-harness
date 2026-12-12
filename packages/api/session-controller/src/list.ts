@@ -5,10 +5,9 @@ import { scheduler } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type { ImageAttachmentLimits } from '@deepseek-ai/dsh-attachment'
-import type { Session, SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
+import { SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
+import type { Session, SessionHeader, SessionId, SessionOrigin } from '@deepseek-ai/dsh-session'
 import type { ProjectionSnapshot } from '@deepseek-ai/dsh-session-projection'
-import type {} from '@deepseek-ai/dsh-session-persistence'
-import type {} from '@deepseek-ai/dsh-session-projection-cache'
 import { applySessionListMetadata, SessionQueryError, type SessionRecord, type SessionSearchCursor } from '@deepseek-ai/dsh-session-query'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { z } from 'zod'
@@ -133,8 +132,7 @@ export class ApiSessionList {
     }
     for (const record of cold) {
       signal?.throwIfAborted()
-      const summary = this.summarizeCold(record, signal)
-      items.push(summary instanceof Promise ? await summary : summary)
+      items.push(await this.summarizeCold(record, signal))
       if (performance.now() >= yieldDeadline) {
         await scheduler.yield()
         signal?.throwIfAborted()
@@ -146,98 +144,39 @@ export class ApiSessionList {
     return items
   }
 
-  /**
-   * Summarize one persisted, unattached Session. The cached-metadata path is
-   * synchronous, so cheap rows never leave the work slice; only a cache miss
-   * returns a Promise for the bounded recompute.
-   * @param record - the listed cold record.
-   * @param signal - optional cancellation for the recompute read.
-   * @returns the summary, or a promise of it when a recompute runs.
-   */
-  private summarizeCold(
-    record: SessionRecord,
-    signal: AbortSignal | undefined,
-  ): SessionSummary | Promise<SessionSummary> {
-    const projections = this.projectionsFor(record.header, undefined)
-    const metadata = projections?.values.sessionListMetadata
-    if (metadata !== undefined) return coldSummary(record, metadata, projections)
-    return this.summarizeColdUncached(record, projections, signal)
-  }
-
-  /** The asynchronous cold row: a cache miss after the bounded recompute settles. */
-  private async summarizeColdUncached(
-    record: SessionRecord,
-    cached: SessionProjectionHints | undefined,
-    signal: AbortSignal | undefined,
-  ): Promise<SessionSummary> {
-    const recomputed = await this.recomputeColdMetadata(record, signal)
-    return coldSummary(record, recomputed?.metadata, cached ?? recomputed?.projections)
-  }
-
-  /**
-   * Answer one cold Session's list metadata from its log when the persisted
-   * cache cannot — a missing row, or a predecessor row the unit's `migrate`
-   * hook could not decide. The read is bounded: a prefix of
-   * `SESSION_COLD_RECOMPUTE_EVENT_LIMIT` events through a read-only handle,
-   * never an Agent activation. A log that fits the bound folds completely
-   * through the cache's cold read, refreshing the stored record so later
-   * listings serve it without log I/O; a started turn or command visible in
-   * an oversize prefix still answers non-blank, with prompt recency as of the
-   * prefix. A subagent child (its row
-   * never gates on blank), a log needing format migration, an indecisive
-   * oversize prefix, and any read failure leave the blankness unknown.
-   * @param record - the listed cold record (its header witnesses the lifecycle).
-   * @param signal - optional cancellation for the persistence read.
-   * @returns the decided metadata plus the refreshed hint block when the full
-   *   fold ran, or `undefined` when blankness stays unknown.
-   */
-  private async recomputeColdMetadata(
-    { header, formatStatus }: SessionRecord,
-    signal: AbortSignal | undefined,
-  ): Promise<{ metadata: SessionListMetadata; projections?: SessionProjectionHints } | undefined> {
-    if (header.origin === 'subagent') return undefined
-    // A log the backend marks for migration predates the current format;
-    // folding it with current units could misread its events. A backend that
-    // does not classify still fails closed: its read path refuses old-format
-    // logs, and the catch below keeps the row visible.
-    if (formatStatus === 'migration-required') return undefined
+  private async readColdMetadata(header: SessionHeader, signal?: AbortSignal): Promise<SessionListMetadata | undefined> {
     const persistence = this.ctx.get('sessionPersistence')
-    if (persistence === undefined) return undefined
+    if (persistence === undefined || header.version !== SESSION_FORMAT_VERSION) return undefined
+    const options = signal === undefined ? {} : { signal }
     try {
-      const options = signal === undefined ? undefined : { signal }
       await using handle = await persistence.open(header.id, 'read', options)
+      if (handle.header.version !== header.version || handle.header.createdAt !== header.createdAt) return undefined
       const { events } = await handle.read(0, SESSION_COLD_RECOMPUTE_EVENT_LIMIT + 1, options)
+      if (events.length > SESSION_COLD_RECOMPUTE_EVENT_LIMIT) return undefined
+      return events.reduce<SessionListMetadata>(applySessionListMetadata, { blank: true, lastPromptAt: null })
+    } catch (error) {
       signal?.throwIfAborted()
-      if (events.length > SESSION_COLD_RECOMPUTE_EVENT_LIMIT) {
-        // An oversize log is never hidden on partial evidence; a started turn
-        // or command inside the prefix still answers non-blank, with prompt
-        // recency as of the prefix (a stale lower bound, never overstated).
-        let metadata: SessionListMetadata = { blank: true, lastPromptAt: null }
-        for (const event of events) metadata = applySessionListMetadata(metadata, event)
-        return metadata.blank ? undefined : { metadata }
-      }
-      const cache = this.ctx.get('sessionProjectionCache')
-      if (cache !== undefined) {
-        try {
-          const snapshot = cache.coldSnapshot(header, handle.inheritedEventCount, events)
-          const metadata = snapshot.values.sessionListMetadata
-          if (metadata !== undefined) {
-            const projections = hintsOf('cached', snapshot)
-            return { metadata, ...projections === undefined ? {} : { projections } }
-          }
-        } catch {
-          // Cached rows are disposable derived data; fold the small log directly.
-        }
-      }
-      let metadata: SessionListMetadata = { blank: true, lastPromptAt: null }
-      for (const event of events) metadata = applySessionListMetadata(metadata, event)
-      return { metadata }
-    } catch (error: unknown) {
-      signal?.throwIfAborted()
-      this.ctx.logger.warn(
-        `api-session.list: cold metadata recompute for "${header.id}" failed; serving the row as unknown: ${String(error)}`,
-      )
+      this.ctx.logger.warn(`api-session.list: metadata for "${header.id}" unavailable: ${String(error)}`)
       return undefined
+    }
+  }
+
+  private async summarizeCold({ header, formatStatus }: SessionRecord, signal?: AbortSignal): Promise<SessionSummary> {
+    const projections = this.projectionsFor(header, undefined)
+    // Keep the cache watermark independent of an unsequenced metadata read.
+    const metadata = projections?.values.sessionListMetadata
+      ?? (formatStatus === 'migration-required' || header.origin === 'subagent' || header.origin === 'side'
+        ? undefined : await this.readColdMetadata(header, signal))
+    return {
+      sessionId: header.id,
+      updatedAt: updatedAt(header, metadata),
+      agentAvailable: false,
+      ...(formatStatus === undefined ? {} : { formatStatus }),
+      running: false,
+      // A large, metadata-less, or inaccessible cache miss remains unknown and visible.
+      blank: metadata?.blank ?? false,
+      ...listFields(header),
+      ...(projections === undefined ? {} : { projections }),
     }
   }
 
@@ -261,8 +200,9 @@ export class ApiSessionList {
     try {
       const visible = await provider.listSessions(signal)
       signal.throwIfAborted()
+      // Subagent children and side conversations are not sidebar rows, so they take no result slot; a rewind child is one.
       const visibleIds = new Set(visible
-        .filter(record => record.header.cwd !== undefined)
+        .filter(record => record.header.cwd !== undefined && record.header.origin !== 'subagent' && record.header.origin !== 'side')
         .map(record => record.header.id))
       if (visibleIds.size === 0) return { items: [], hasMore: false }
       const authorized: SessionSearchItem[] = []
@@ -362,13 +302,18 @@ export class ApiSessionList {
       if (session !== undefined) {
         // The live registry computes the block for this Session: its watermark
         // shares the sequence space of the Session's baselines and frames.
-        return hintsOf('sequenced', this.ctx.sessionProjections.snapshot(session, keys))
+        const snapshot = this.ctx.sessionProjections.getProjections(session, keys)
+        // A unit stopped by a failed transition drops the column as its own fold did.
+        if ('error' in snapshot) throw snapshot.error
+        return hintsOf('sequenced', snapshot)
       }
-      // A cold row reads the persisted cache by header alone; the cache serves
+      // A cold row reads the persisted states by header alone; they serve
       // seeded and unseeded lifecycles alike because a listing never seeds a
-      // fold. The watermark is the stored record's own.
-      const cache = this.ctx.get('sessionProjectionCache')
-      return hintsOf('cached', cache?.cachedSnapshot(header, keys) ?? cache?.cachedPredecessorTitle(header))
+      // fold. The watermark is the stored record's own. A record written under
+      // an earlier Session format still lends its title.
+      const projections = this.ctx.sessionProjections
+      return hintsOf('cached', projections.getProjectionsFromCache(header, keys)
+        ?? projections.getProjectionsFromCache(header, ['title'], { acceptLowerFormatVersion: true }))
     } catch (error) {
       this.ctx.logger.warn(
         `api-session.list: projection column for "${header.id}" failed; serving the row without it: ${String(error)}`,
@@ -417,30 +362,9 @@ function updatedAt(header: SessionHeader, metadata: SessionListMetadata | undefi
   return Math.max(header.createdAt, metadata?.lastPromptAt ?? 0)
 }
 
-/** Assemble one cold Session-list row from whatever metadata the cache or recompute decided. */
-function coldSummary(
-  { header, formatStatus }: SessionRecord,
-  metadata: SessionListMetadata | undefined,
-  projections: SessionProjectionHints | undefined,
-): SessionSummary {
-  return {
-    sessionId: header.id,
-    updatedAt: updatedAt(header, metadata),
-    agentAvailable: false,
-    ...(formatStatus === undefined ? {} : { formatStatus }),
-    running: false,
-    // Blankness the cache cannot decide and the bounded recompute could not
-    // answer remains unknown: the row stays visible rather than hiding a
-    // possibly real conversation.
-    blank: metadata?.blank ?? false,
-    ...listFields(header),
-    ...(projections === undefined ? {} : { projections }),
-  }
-}
-
 function listFields(header: SessionHeader): {
   readonly parentSessionId?: SessionId
-  readonly origin?: 'subagent'
+  readonly origin?: SessionOrigin
   readonly cwd?: string
 } {
   return {

@@ -16,7 +16,7 @@ import type {
   Session,
   SessionEvent,
 } from '@deepseek-ai/dsh-session'
-import { SessionLogOffset, SessionSeq } from '@deepseek-ai/dsh-session'
+import { SessionSeq } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import type { ProjectionDefinition, ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import type {} from '@deepseek-ai/dsh-agent'
@@ -216,35 +216,17 @@ function titleSnapshotFromState(state: TitleProjection): SessionTitleSnapshot {
 
 const EMPTY_TITLE_INPUT: TitleInputState = { first: null, count: 0, lastSeq: null }
 
-const sessionTitleUserMessageSchema: ZodType<SessionTitleUserMessage> = zod.object({
-  seq: zod.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).transform(SessionSeq),
-  text: zod.string(),
-}).strict()
+const sessionSeqSchema: ZodType<SessionSeq> = zod.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).transform(SessionSeq)
 
-const titleSnapshotSchema: ZodType<SessionTitleSnapshot> = zod.object({
-  title: zod.string(),
-  messageSeqs: zod.array(zod.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).transform(SessionSeq)),
-  source: zod.discriminatedUnion('kind', [
-    zod.object({ kind: zod.literal('fallback') }).strict(),
-    zod.object({ kind: zod.literal('user') }).strict(),
-    zod.object({
-      kind: zod.literal('provider'),
-      provider: zod.string().transform(SessionTitleProviderId),
-      model: zod.object({ provider: zod.string(), model: zod.string() }).strict().optional(),
-    }).strict(),
-  ]).transform(source => source.kind !== 'provider' ? source : {
-    kind: source.kind,
-    provider: source.provider,
-    ...(source.model === undefined ? {} : { model: source.model }),
-  }),
-  eventSeq: zod.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).transform(SessionSeq),
-  updatedAt: zod.number(),
+const sessionTitleUserMessageSchema: ZodType<SessionTitleUserMessage> = zod.object({
+  seq: sessionSeqSchema,
+  text: zod.string(),
 }).strict()
 
 const titleInputStateSchema: ZodType<TitleInputState> = zod.object({
   first: sessionTitleUserMessageSchema.nullable(),
   count: zod.number().int().nonnegative(),
-  lastSeq: zod.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).transform(SessionSeq).nullable(),
+  lastSeq: sessionSeqSchema.nullable(),
 }).strict().superRefine((state, context) => {
   const empty = state.first === null && state.lastSeq === null && state.count === 0
   const populated = state.first !== null
@@ -259,25 +241,56 @@ const titleInputStateSchema: ZodType<TitleInputState> = zod.object({
   }
 })
 
-/** Collect only provider text and seqs through the scheduled message, including inherited prompts. */
-async function collectSessionTitleMessages(
-  session: Session,
-  first: SessionTitleUserMessage,
-  throughSeq: SessionSeq,
-  signal: AbortSignal,
-): Promise<SessionTitleUserMessage[]> {
-  const messages = [{ ...first }]
-  for await (const page of session.readHistoryValues({
-    fromSeq: SessionLogOffset(first.seq + 1),
-    toSeqExclusive: SessionLogOffset(throughSeq + 1),
-    signal,
-  }, sessionTitleUserMessageOf)) {
-    for (const message of page) if (message !== undefined) messages.push(message)
+/**
+ * Collect eligible human text messages from a session log, in seq order.
+ * The full eligible prefix is only materialized for one provider generation,
+ * so it is scanned from the log at execution time rather than retained by
+ * the O(1) `titleInput` projection.
+ * @param events - the session event log.
+ * @param throughSeq - optional inclusive upper seq bound.
+ * @returns eligible messages with exact source seqs.
+ */
+function collectSessionTitleMessages(
+  events: readonly SessionEvent[],
+  throughSeq?: SessionSeq,
+): SessionTitleUserMessage[] {
+  const messages: SessionTitleUserMessage[] = []
+  for (const event of events) {
+    if (throughSeq !== undefined && event.seq > throughSeq) break
+    const message = sessionTitleUserMessageOf(event)
+    if (message !== undefined) messages.push(message)
   }
   return messages
 }
 
 const titleViewSchema: ZodType<string | null> = zod.string().min(1).nullable()
+
+const sessionTitleModelIdentitySchema: ZodType<SessionTitleModelIdentity> = zod.object({
+  provider: zod.string().min(1),
+  model: zod.string().min(1),
+}).strict()
+
+const sessionTitleSourceSchema: ZodType<SessionTitleSource> = zod.discriminatedUnion('kind', [
+  zod.object({ kind: zod.literal('fallback') }).strict(),
+  zod.object({
+    kind: zod.literal('provider'),
+    provider: zod.string().min(1).transform(SessionTitleProviderId),
+    model: sessionTitleModelIdentitySchema.optional(),
+  }).strict().transform(({ kind, provider, model }): SessionTitleSource => ({
+    kind,
+    provider,
+    ...(model === undefined ? {} : { model }),
+  })),
+  zod.object({ kind: zod.literal('user') }).strict(),
+])
+
+const sessionTitleSnapshotSchema: ZodType<SessionTitleSnapshot | null> = zod.object({
+  title: zod.string().min(1),
+  messageSeqs: zod.array(sessionSeqSchema),
+  source: sessionTitleSourceSchema,
+  eventSeq: sessionSeqSchema,
+  updatedAt: zod.number(),
+}).strict().nullable().transform(snapshot => (snapshot === null ? null : titleSnapshotFromState(snapshot)))
 
 /** Latest logged title text and its client view. */
 export const titleProjectionDefinition = {
@@ -293,6 +306,33 @@ export const titleProjectionDefinition = {
     view: state => state,
   },
 } satisfies ProjectionDefinition<'title', string | null>
+
+/** Host-only latest title snapshot, kept current without rescanning the session log. */
+const titleSnapshotProjectionDefinition = {
+  key: 'titleSnapshot',
+  stateVersion: 1,
+  stateSchema: sessionTitleSnapshotSchema,
+  init: () => null,
+  apply: (state, event) => (event.type === 'session/title'
+    ? titleSnapshotFromState({
+      title: event.data.title,
+      messageSeqs: event.data.messageSeqs,
+      source: event.data.source,
+      eventSeq: event.seq,
+      updatedAt: event.time,
+    })
+    : state),
+} satisfies ProjectionDefinition<'titleSnapshot', SessionTitleSnapshot | null>
+
+/**
+ * Bind a latest-title reader to the caller's projection registration lifetime.
+ * @param ctx - context owning the reader.
+ * @returns a synchronous reader of immutable title snapshots.
+ */
+export async function registerTitleSnapshotReader(ctx: Context): Promise<(session: Session) => SessionTitleSnapshot | undefined> {
+  const handle = await ctx.sessionProjections.register(titleSnapshotProjectionDefinition)
+  return session => handle.stateOf(session) ?? undefined
+}
 
 /**
  * Fold the latest logged title without consulting mutable metadata.
@@ -311,27 +351,6 @@ export function foldSessionTitle(events: readonly SessionEvent[]): SessionTitleS
   })
 }
 
-/**
- * Bind a latest-title reader to the caller's projection registration lifetime.
- * @param ctx - context owning the reader.
- * @returns a synchronous reader of immutable title snapshots.
- */
-export async function registerTitleSnapshotReader(ctx: Context): Promise<(session: Session) => SessionTitleSnapshot | undefined> {
-  const handle = await ctx.sessionProjections.register<'titleSnapshot', SessionTitleSnapshot | null>({
-    key: 'titleSnapshot',
-    stateVersion: 1,
-    stateSchema: titleSnapshotSchema.nullable(),
-    init: () => null,
-    apply: (state, event) => event.type !== 'session/title'
-      ? state
-      : { ...event.data, eventSeq: event.seq, updatedAt: event.time },
-  })
-  return (session) => {
-    const title = handle.stateOf(session)
-    return title === null ? undefined : titleSnapshotFromState(title)
-  }
-}
-
 /** Log-backed title fold plus asynchronous fallback generation. */
 export class SessionTitleService extends Service {
   static inject = ['sessions', 'sessionProjections', 'agents']
@@ -342,7 +361,7 @@ export class SessionTitleService extends Service {
   })
 
   private titleInputProjectionHandle!: ProjectionHandle<TitleInputState>
-  private readTitle!: (session: Session) => SessionTitleSnapshot | undefined
+  private titleSnapshotProjectionHandle!: ProjectionHandle<SessionTitleSnapshot | null>
   private readonly config: ResolvedConfig
   private readonly ownerFiber: Fiber
   private registration: ProviderRegistration | undefined
@@ -406,8 +425,6 @@ export class SessionTitleService extends Service {
 
     await ctx.sessionProjections.register(titleProjectionDefinition)
 
-    this.readTitle = await registerTitleSnapshotReader(ctx)
-
     this.titleInputProjectionHandle = await ctx.sessionProjections.register<'titleInput', TitleInputState>({
       key: 'titleInput',
       stateVersion: 3,
@@ -423,15 +440,17 @@ export class SessionTitleService extends Service {
         }
       },
     })
+    this.titleSnapshotProjectionHandle = await ctx.sessionProjections.register(titleSnapshotProjectionDefinition)
   }
 
   /**
-   * Read the latest folded title from one live or replayed session.
+   * Read the latest folded title from one live or replayed session through
+   * the host-only snapshot projection.
    * @param session - session whose log is the title source of truth.
-   * @returns latest title snapshot, or `undefined` before eligible input.
+   * @returns latest immutable title snapshot, or `undefined` before the first accepted title.
    */
   get(session: Session): SessionTitleSnapshot | undefined {
-    return this.readTitle(session)
+    return this.titleSnapshotProjectionHandle.stateOf(session) ?? undefined
   }
 
   /**
@@ -646,13 +665,12 @@ export class SessionTitleService extends Service {
       this.assertCurrent(session, work)
       await this.ensureFallback(session)
       this.assertCurrent(session, work)
-      const first = this.titleInputOf(session).first
-      /* v8 ignore next -- every scheduled watermark identifies an eligible message. */
-      if (first === null) throw new Error('session title generation has no first message')
-      const messages = first.seq === work.throughSeq ? [{ ...first }]
-        : await collectSessionTitleMessages(session, first, work.throughSeq, work.signal)
-      this.assertCurrent(session, work)
-      const currentTitle = this.get(session)
+      // One snapshot supplies both inputs: messages stop at the scheduled
+      // watermark, while the current title is not bounded by that watermark.
+      // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
+      const events = session.snapshotEvents()
+      const messages = collectSessionTitleMessages(events, work.throughSeq)
+      const currentTitle = foldSessionTitle(events)
       const result = await work.registration.provider.generate({
         session,
         messages,

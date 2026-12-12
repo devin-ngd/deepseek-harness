@@ -26,7 +26,6 @@ import { frameSummary } from './summarizer.ts'
 import type { SummarizationInput, SummaryResult } from './summarizer.ts'
 interface RegionDependencies {
   readonly meter: TokenMeter
-  prepareEntry(session: Session, signal?: AbortSignal): Promise<void> | undefined
   entryState(session: Session): CompactionEntryState
   summarize(input: SummarizationInput, agent: Agent, signal?: AbortSignal): Promise<SummaryResult>
   recover(error: unknown, agent: Agent, sourceEventSeqs: readonly SessionSeq[], signal?: AbortSignal): boolean
@@ -182,11 +181,6 @@ export async function compactSurfaceRegion(
   signal?: AbortSignal,
 ): Promise<CompactionResult> {
   if (options.owner === null) signal?.throwIfAborted()
-  const preparing = dependencies.prepareEntry(session, signal)
-  if (preparing !== undefined) {
-    await preparing
-    signal?.throwIfAborted()
-  }
   const selection = validateSurfaceRegion(session, start, end)
   const entryState = dependencies.entryState(session)
   assertCompactionInactive(
@@ -350,6 +344,10 @@ function validateSurfaceRegion(session: Session, start: SessionSeq, end: Session
     throw new Error(
       `compactRegion: start seq ${start} (position ${startIdx}) is after end seq ${end} (position ${endIdx}) on the surface`,
     )
+  }
+  // The validated start and end guarantee a nonempty surface.
+  if (startIdx === 0 && systemHead(session) !== undefined) {
+    throw new Error('compactRegion: the selected range includes the protected initial system message')
   }
   // oxlint-disable-next-line typescript/no-non-null-assertion
   if (!toolPairingBalancedBefore(session, nodes[startIdx]!)) {

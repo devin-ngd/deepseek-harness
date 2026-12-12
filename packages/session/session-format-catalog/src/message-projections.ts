@@ -1,7 +1,7 @@
 /** Pure first-party message interpreters for detached current-format replay, including browser readers. */
 
 import { imageOffloadProjection } from '@deepseek-ai/dsh-compaction-image-offload/projection'
-import type { SessionMessageProjection } from '@deepseek-ai/dsh-session/surface'
+import type { SessionMessageProjection } from '@deepseek-ai/dsh-session'
 
 const definitions: SessionMessageProjection[] = [imageOffloadProjection]
 const registrations = new Map<SessionMessageProjection, number>()

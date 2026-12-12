@@ -68,12 +68,12 @@ export function createLifecycleEmitter(
  * token ceiling, or was cancelled, so deriving the reason from disposal would
  * report failed work as completed.
  *
- * {@link ConsumedWork} supplies both halves the raw turn sequence cannot:
+ * `foldConsumedWork` supplies both halves the raw turn sequence cannot:
  * which turn accounts for the work this epoch consumed, and whether accepted
  * work was cancelled after it without any turn opening over it. A recorded
  * failure still wins over a cancellation — stopping a child that had already
  * failed does not turn its failure into a cancellation.
- * @param work - the work accounted for during this activation.
+ * @param work - the consumed-work account of this epoch's own events.
  * @returns its terminal stop reason; `completed` only for an epoch that both
  *   closed cleanly and had nothing left to run.
  */

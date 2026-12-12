@@ -5,9 +5,10 @@ import { cpus, release } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import LlmRuntime from '@deepseek-ai/dsh-llm'
-import SessionStore, { SESSION_FORMAT_VERSION, SessionLogOffset, SessionSeq } from '@deepseek-ai/dsh-session'
-import type { PrepareSessionOptions, Session } from '@deepseek-ai/dsh-session'
-import ProjectionRegistry, { type ProjectionCheckpoint } from '@deepseek-ai/dsh-session-projection'
+import { SESSION_FORMAT_VERSION, SessionLogOffset, SessionSeq } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import { checkpointRowsOf, MemorySessionDataService, type CheckpointRows } from '@deepseek-ai/dsh-agent-loop-testkit'
+import ProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { CompactionId } from '@deepseek-ai/dsh-compaction'
 import BasicCompaction from '@deepseek-ai/dsh-compaction-basic'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
@@ -27,52 +28,52 @@ function memory() {
 async function measure(mode: Mode, turns: number) {
   const ctx = new Context()
   try {
+    await ctx.plugin(MemorySessionDataService)
+    const provider = ctx.sessionData
+    assert.ok(provider instanceof MemorySessionDataService)
     await ctx.plugin(SessionStore)
     await ctx.plugin(ProjectionRegistry)
-    const seed = syntheticHistory(turns)
+    const seed = await syntheticHistory(ctx, turns)
     const completedEvents = seed.length
     const openTurn = turns + 1
     seed.push({ type: 'turn/start', seq: SessionSeq(seed.length), time: TIME_ZERO + seed.length, data: { turn: openTurn } })
     const lock = SessionSeq(seed.length)
     seed.push({ type: 'compaction/start', seq: lock, time: TIME_ZERO + lock, data: { turn: openTurn, compactionId: CompactionId('pending') } })
     const inputBytes = seed.reduce((sum, event) => sum + Buffer.byteLength(JSON.stringify(event)) + 1, 0)
-    const options: PrepareSessionOptions = {
-      seed, eventState: 'detached', inheritedEventCount: SessionLogOffset(0),
-      meta: { id: PARENT_ID, version: SESSION_FORMAT_VERSION, createdAt: TIME_ZERO, isSeeded: false, delegationDepth: 0 },
+    const log = {
+      events: seed, eventState: 'detached' as const, inheritedEventCount: SessionLogOffset(0),
+      header: { id: PARENT_ID, version: SESSION_FORMAT_VERSION, createdAt: TIME_ZERO, isSeeded: false, delegationDepth: 0 } as const,
     }
     // The completed prefix contains neither a seed marker nor a compaction. Restore appends a resume marker.
-    const checkpoint: ProjectionCheckpoint = mode === 'checkpoint' ? {
+    const checkpoint: CheckpointRows = mode === 'checkpoint' ? {
       basicCompactionEntry: { ver: 1, seq: SessionSeq(completedEvents - 1),
         val: { turn: { kind: 'closed' }, unmatchedStart: null, latestSeed: null } },
     } : {}
-    let foldMs: number | undefined
-    let session: Session
-    let before
-    let latencyMs
     if (mode === 'hot-load') {
       await ctx.plugin(LlmRuntime)
       await ctx.plugin(TokenMeter)
-      session = ctx.sessions.prepare(PARENT_ID, options)
-      ctx.effect(() => ctx.sessions.enter(session))
-      ctx.sessions.announce(session)
-      before = memory()
-      const start = performance.now()
-      await ctx.plugin(BasicCompaction)
-      latencyMs = performance.now() - start
-      assert.ok(ctx.compaction instanceof BasicCompaction)
     } else {
-      await ctx.sessionProjections.registerPrepared(compactionEntryProjection)
-      before = memory()
-      const start = performance.now()
-      session = ctx.sessions.prepare(PARENT_ID, options, (subject, cut) => {
-        const foldStart = performance.now()
-        ctx.sessionProjections.prepare(subject, checkpoint, cut)
-        foldMs = performance.now() - foldStart
-      })
-      latencyMs = performance.now() - start
+      await ctx.sessionProjections.register(compactionEntryProjection)
     }
+    const open = () => ctx.sessions.prepare(provider.replayDecodedLog(log, { checkpoint }), { mode: 'restore' })
+    const live = mode === 'hot-load' ? open() : undefined
+    if (live) {
+      ctx.effect(() => ctx.sessions.enter(live))
+      ctx.sessions.announce(live)
+    }
+    const before = memory()
+    const start = performance.now()
+    const session = live ?? open()
+    if (live) {
+      await ctx.plugin(BasicCompaction)
+      assert.ok(ctx.compaction instanceof BasicCompaction)
+    }
+    const foldStart = performance.now()
+    const row = checkpointRowsOf(ctx, session).basicCompactionEntry
+    const end = performance.now()
+    const foldMs = end - foldStart
+    const latencyMs = end - start
     const after = memory()
-    const row = ctx.sessionProjections.checkpoint(session).basicCompactionEntry
     assert.deepEqual(row, { ver: 1, seq: seed.length, val: {
       turn: { kind: 'open', value: openTurn }, unmatchedStart: lock, latestSeed: seed.length,
     } })

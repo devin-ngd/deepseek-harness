@@ -48,7 +48,7 @@ export interface BasicCompactionConfig extends CompactionPolicyConfig {
   modelPolicies?: ModelCompactPolicyConfig[]
   /** Enable automatic step-boundary pressure and overflow-recovery listeners. Defaults to `true`. */
   auto?: boolean
-  /** Maximum events per page when preparing transaction state for an already-live Session. Defaults to 128. */
+  /** Accepted for configuration compatibility. Session data now manages projection recovery. */
   recoveryPageSize?: number
 }
 

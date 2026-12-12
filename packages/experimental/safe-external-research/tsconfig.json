@@ -30,6 +30,12 @@
       "path": "../../core/session"
     },
     {
+      "path": "../../core/session-store"
+    },
+    {
+      "path": "../../session/session-data-persisted"
+    },
+    {
       "path": "../../session/session-persistence"
     },
     {
@@ -42,7 +48,7 @@
       "path": "../../core/tools"
     },
     {
-      "path": "../../core/tool-executor-native"
+      "path": "../../core/tool-registry-native"
     },
     {
       "path": "../../web/web"

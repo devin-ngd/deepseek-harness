@@ -17,13 +17,13 @@ import type {
   SessionLogOffset as SessionLogOffsetType,
 } from '@deepseek-ai/dsh-session'
 import {
-  canonicalHeader,
-  headerEquals,
   isSurfaceEvent,
+  deriveEventMessage,
+  MESSAGE_PROJECTION_EVENT_TYPES,
   SessionLogOffset,
   SessionSeq,
 } from '@deepseek-ai/dsh-session'
-import { SurfaceManager } from '@deepseek-ai/dsh-session/surface'
+import { canonicalHeader, foldSurface, headerEquals } from '@deepseek-ai/dsh-session-store'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import type {
   ContextPressureProjection,
@@ -53,7 +53,6 @@ interface ReplayState {
   /** Preserve synchronous construction-time reads before registration completes. */
   pendingMeasurement: MeasurementState
   events: SessionEvent[]
-  projectedSurface: SurfaceManager
 }
 
 /** Sum disjoint provider usage buckets without double-counting reasoning output. */
@@ -243,7 +242,6 @@ export class TokenMeter extends Service {
         anchorNodes: [],
         pendingMeasurement: measurementProjectionDefinition.init(),
         events,
-        projectedSurface: new SurfaceManager(events, undefined, session.messageProjections),
       }
       this.states.set(session, state)
     }
@@ -264,7 +262,7 @@ export class TokenMeter extends Service {
       this._foldEvent(state, event)
       try {
         state.events.push(event)
-        if (session.messageProjections.some(projection => projection.type === event.type) && event.type !== 'image/offload') {
+        if (MESSAGE_PROJECTION_EVENT_TYPES.has(event.type) && event.type !== 'image/offload') {
           this._repriceProjectedSurface(state)
         }
       } catch (error) {
@@ -274,7 +272,7 @@ export class TokenMeter extends Service {
       if (next !== undefined) state.pendingMeasurement = next
       state.consumedEvents = SessionLogOffset(state.consumedEvents + 1)
     }
-    void state.projectedSurface.contentGeneration
+    void session.surface.contentGeneration
     if (projected !== undefined && (projected.headerSeq !== (state.header?.seq ?? null)
       || (projected.anchor !== null && projected.anchor.headerSeq !== (state.anchorHeader?.seq ?? null)))) {
       // A checkpoint reference must match the original journal. Discard the
@@ -291,12 +289,13 @@ export class TokenMeter extends Service {
    * provider anchor. Node replacement preserves the anchor's historical prices.
    */
   private _repriceProjectedSurface(state: ReplayState): void {
+    const { projectedMessages } = foldSurface(state.events, this.ctx.get('sessions')?.messageProjections)
     for (let index = 0; index < state.surface.length; index++) {
       const node = state.surface[index]
       if (node === undefined) continue
       // Surface nodes identify events already admitted to this replay prefix.
       // oxlint-disable-next-line typescript/no-non-null-assertion
-      const projected = state.projectedSurface.deriveEventMessage(state.events[node.seq]!)
+      const projected = deriveEventMessage(state.events[node.seq]!, projectedMessages)
       if (projected === null) continue
       const projectedTokens = estimateMessage(projected)
       if (projectedTokens === node.heuristicTokens) continue

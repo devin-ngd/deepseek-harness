@@ -9,15 +9,15 @@ import type {} from '@deepseek-ai/dsh-client-file-upload'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import type {} from '@deepseek-ai/dsh-session-query'
-import type {} from '@deepseek-ai/dsh-tool-executor-ptc/types'
+import type {} from '@deepseek-ai/dsh-tool-registry-ptc/types'
 import type {} from '@deepseek-ai/dsh-settings'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type { SessionRequestId, PromptContentPart } from '@deepseek-ai/dsh-api-session-controller/types'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm/types'
 import type { SessionId, SessionEvent } from '@deepseek-ai/dsh-session/types'
-import { SessionHistoryCopyError, type Session } from '@deepseek-ai/dsh-session'
-import type { PreparedProjectionHandle } from '@deepseek-ai/dsh-session-projection'
+import type { Session } from '@deepseek-ai/dsh-session'
+import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import {
@@ -136,8 +136,7 @@ export class RichInline extends TypertRemoteService {
   private readonly dispatching = new Map<SessionId, Promise<void>>()
   private readonly tasks = new Set<Promise<void>>()
   private readonly retryTimers = new Map<SessionId, ReturnType<typeof setTimeout>>()
-  private turnProjection: PreparedProjectionHandle<RichTurnState> | undefined
-  private readonly compatibilitySessions = new WeakSet<Session>()
+  private turnProjection: ProjectionHandle<RichTurnState> | undefined
   private closed = false
 
   /**
@@ -199,38 +198,13 @@ export class RichInline extends TypertRemoteService {
   }
 
   protected async [Service.init](): Promise<void> {
-    const ctx = this.ctx
-    const ready = ctx.sessionProjections.registerPrepared(richTurnProjection)
-    ctx.on('agent/created', async ({ agent, signal }) => {
-      if (ctx.sessions.get(agent.session.id) !== agent.session) return
-      const handle = await ready
-      ctx.fiber.assertActive()
-      await this.prepareTurn(handle, agent.session, signal)
-    })
-    this.turnProjection = await ready
-    for (const session of ctx.sessions.list()) await this.prepareTurn(this.turnProjection, session)
-  }
-
-  private async prepareTurn(handle: PreparedProjectionHandle<RichTurnState>, session: Session, signal?: AbortSignal): Promise<void> {
-    try {
-      await handle.prepare(session, { pageSize: this.config.recoveryPageSize, ...signal === undefined ? {} : { signal } })
-      this.compatibilitySessions.delete(session)
-    } catch (error: unknown) {
-      signal?.throwIfAborted()
-      this.ctx.fiber.assertActive()
-      if (!(error instanceof SessionHistoryCopyError)) throw error
-      this.compatibilitySessions.add(session)
-      this.ctx.logger.warn(`rich-inline: could not prepare Session ${JSON.stringify(session.id)}; using synchronous compatibility reader`, error)
-    }
+    this.turnProjection = await this.ctx.sessionProjections.register(richTurnProjection)
   }
 
   private latestTurn(session: Session): number | null {
-    const handle = this.turnProjection
-    if (handle !== undefined && !this.compatibilitySessions.has(session)) {
-      const prepared = handle.stateIfReady(session)
-      if (prepared.ready && prepared.state.kind === 'none') return null
-      if (prepared.ready && prepared.state.kind === 'turn') return prepared.state.value
-    }
+    const state = this.turnProjection?.stateOf(session)
+    if (state?.kind === 'none') return null
+    if (state?.kind === 'turn') return state.value
     // oxlint-disable-next-line typescript/no-deprecated -- Preserve synchronous reads for unprepared or malformed history.
     const start = session.snapshotEvents().findLast(item => item.type === 'turn/start')
     return start?.type === 'turn/start' ? start.data.turn : null
@@ -856,17 +830,18 @@ export class RichInline extends TypertRemoteService {
     if (message === undefined) {
       const claimed = (event: SessionEvent): boolean => event.type === 'user/message'
         && event.data.source.kind === 'user' && 'rpcId' in event.data.source && event.data.source.rpcId === candidate.agentRequestId
-      const watch = new AbortController()
+      const stop = this.ctx.on('session/event', (session, event) => {
+        if (session === agent.session && claimed(event)) wasClaimed = true
+      })
       try {
-        agent.session.onCommit((events) => { wasClaimed ||= events.some(claimed) }, watch.signal)
-        for await (const page of agent.session.readHistoryValues({}, claimed)) {
+        for await (const page of agent.session.readHistoryValues({ pageSize: this.config.recoveryPageSize }, claimed)) {
           if (this.closed) return
           wasClaimed ||= page.includes(true)
           if (wasClaimed) break
         }
         message = pendingMessage()
       } finally {
-        watch.abort()
+        stop()
       }
     }
     if (this.closed) return

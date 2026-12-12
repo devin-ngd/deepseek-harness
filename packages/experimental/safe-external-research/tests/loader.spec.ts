@@ -9,11 +9,13 @@ import Include from '@deepseek-ai/cordis-plugin-include'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import LlmRuntime, { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import * as JsonlPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import * as native from '@deepseek-ai/dsh-tool-executor-native'
+import * as native from '@deepseek-ai/dsh-tool-registry-native'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import { defineContentToolFixture, executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { HttpFetchProvider } from '@deepseek-ai/dsh-web-fetch-http'
@@ -38,7 +40,8 @@ it('boots the real Loader composition and logs only the minimal worker and valid
   ctx.baseUrl = `${pathToFileURL(root).href}/`
   await ctx.plugin(Loader)
   ctx.loader.builtins.include = Include
-  for (const [name, plugin] of Object.entries({ llm: LlmRuntime, session: SessionStore, projection: SessionProjectionRegistry,
+  for (const [name, plugin] of Object.entries({
+    llm: LlmRuntime, session: SessionStore, data: PersistedSessionDataService, projection: SessionProjectionRegistry,
     prompt: SystemPrompt, tools: ToolRuntime, native, agents: AgentRegistry,
     persistence: JsonlPersistence, loop: AgentLoop, research: Research,
   })) {

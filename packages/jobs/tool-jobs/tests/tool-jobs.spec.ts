@@ -1,5 +1,5 @@
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm'
@@ -10,8 +10,9 @@ import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, type SessionEvent } from '@deepseek-ai/dsh-session'
+import type { Session as SessionInterface, SessionEvent } from '@deepseek-ai/dsh-session'
 import type { SessionId } from '@deepseek-ai/dsh-session'
+import { MemorySessionDataService, createUnpublishedSession } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { bindScopeParent, createScope, scopeOf } from '@deepseek-ai/dsh-scope'
 import type { JobId } from '@deepseek-ai/dsh-jobs'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
@@ -51,10 +52,11 @@ function startedId(ctx: Context, legacy: string): JobId {
 
 async function setup(config: ToolJobs.Config = {}, registry: RegistryConfig = {}) {
   const ctx = new Context()
+  await ctx.plugin(MemorySessionDataService)
+  await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
-  await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(NativeToolExecutor)
+  await ctx.plugin(NativeToolRegistry)
   const agentsFiber = await ctx.plugin(AgentRegistry)
   await ctx.plugin(LocalJobRegistry, registry)
   const toolsFiber = await ctx.plugin(ToolJobs, config)
@@ -82,19 +84,19 @@ interface FakeDelivery {
  * A fake agent with the shared agent/session identity, registered in
  * `ctx.agents` with a dedicated lifecycle scope.
  */
-async function fakeAgent(ctx: Context, sessionId: string, delivery: FakeDelivery = {}, session?: Session): Promise<Agent> {
+async function fakeAgent(ctx: Context, sessionId: string, delivery: FakeDelivery = {}, existing?: SessionInterface): Promise<Agent> {
   const scopeFiber = ctx.plugin(() => {})
   const id = brandString<SessionId>(sessionId)
+  const session: SessionInterface = existing ?? await createUnpublishedSession(ctx, { id })
   const agent = {
     id,
     ctx: scopeFiber.ctx,
     inject: delivery.inject ?? (() => {}),
     followup: delivery.followup ?? (() => {}),
     status: delivery.status ?? 'running',
-    session: session ?? { id, header: { version: 0, id, createdAt: 0 } },
-  } as unknown as Agent
-  // Session projections fold the fake Session when a test logs a notice into it.
-  if (session === undefined) Object.assign(agent.session, { inheritedEventCount: 0, snapshotEvents: () => [] })
+    // A detached Session: projections fold it when a test logs a notice into it.
+    session,
+  } as Agent
   const nextStep: ReturnType<typeof createUserMessage>[] = []
   Object.assign(agent, { inbox: { nextStep, nextTurn: [], remove: delivery.remove ?? (() => true) } })
   fakeInboxes.set(agent, nextStep)
@@ -199,9 +201,11 @@ describe('tool-jobs setup', () => {
 
   it('serves unowned jobs in a composition without an agent registry', async () => {
     const ctx = new Context()
+    await ctx.plugin(MemorySessionDataService)
+    await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeToolExecutor)
+    await ctx.plugin(NativeToolRegistry)
     await ctx.plugin(LocalJobRegistry)
     await ctx.plugin(ToolJobs)
     const p = producer()
@@ -215,10 +219,11 @@ describe('tool-jobs setup', () => {
 
   it('rejects a config whose default wait exceeds the cap', async () => {
     const ctx = new Context()
+    await ctx.plugin(MemorySessionDataService)
+    await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
-    await ctx.plugin(SessionProjectionRegistry)
-    await ctx.plugin(NativeToolExecutor)
+    await ctx.plugin(NativeToolRegistry)
     await ctx.plugin(AgentRegistry)
     await ctx.plugin(LocalJobRegistry)
     await expect(ctx.plugin(ToolJobs, { waitTimeoutMs: 100, maxWaitTimeoutMs: 50 }))
@@ -236,10 +241,11 @@ describe('tool-jobs setup', () => {
     // Reports the load outcome as text: a resolved fiber is not safely printable.
     const loadWith = async (maxConsecutiveWakes: number): Promise<string> => {
       const ctx = new Context()
+      await ctx.plugin(MemorySessionDataService)
+      await ctx.plugin(SessionProjectionRegistry)
       await ctx.plugin(SystemPrompt)
       await ctx.plugin(ToolRuntime)
-      await ctx.plugin(SessionProjectionRegistry)
-      await ctx.plugin(NativeToolExecutor)
+      await ctx.plugin(NativeToolRegistry)
       await ctx.plugin(AgentRegistry)
       await ctx.plugin(LocalJobRegistry)
       try {
@@ -336,10 +342,11 @@ describe('tool-jobs setup', () => {
     // Bypasses the schemastery defaults on purpose: apply() must stand on its
     // own `??` fallbacks when embedded programmatically without the schema.
     const ctx = new Context()
+    await ctx.plugin(MemorySessionDataService)
+    await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
-    await ctx.plugin(SessionProjectionRegistry)
-    await ctx.plugin(NativeToolExecutor)
+    await ctx.plugin(NativeToolRegistry)
     await ctx.plugin(AgentRegistry)
     await ctx.plugin(LocalJobRegistry)
     ToolJobs.apply(ctx, {})
@@ -589,7 +596,7 @@ describe('job_output', () => {
     { status: 'killed' },
   ] satisfies JobOutcome[])('reads the terminal result after replacing the live registry ($status $exitCode)', async (outcome) => {
     const original = await setup()
-    const session = Session.create(brandString<SessionId>('recorded-owner'))
+    const session = await createUnpublishedSession(original.ctx, { id: brandString<SessionId>('recorded-owner') })
     const owner = await fakeAgent(original.ctx, session.id, {}, session)
     const job = producer({ owner: owner.id })
     original.ctx.jobs.start(job.spec)
@@ -599,8 +606,10 @@ describe('job_output', () => {
     const wanted = { id, status: outcome.status, ...outcome.exitCode === undefined ? {} : { exitCode: outcome.exitCode } }
     expect(await call(original.ctx, 'job_output', args, owner)).toMatchObject({ isError: false, value: { job: wanted } })
 
-    const restored = Session.create(session.id, session.snapshotEvents(), session.header, session.inheritedEventCount)
     const reopened = await setup()
+    const restored = await createUnpublishedSession(reopened.ctx, {
+      id: session.id, seed: session.snapshotEvents(), header: session.header, inheritedEventCount: session.inheritedEventCount,
+    })
     const caller = await fakeAgent(reopened.ctx, restored.id, {}, restored)
     const read = await call(reopened.ctx, 'job_output', args, caller)
     expect(read).toMatchObject({ isError: false, value: { job: wanted } })
@@ -612,7 +621,7 @@ describe('job_output', () => {
 
   it('reports unknown outcomes and respects the original owner in copied history', async () => {
     const { ctx } = await setup()
-    const session = Session.create(brandString<SessionId>('history-owner'))
+    const session = await createUnpublishedSession(ctx, { id: brandString<SessionId>('history-owner') })
     const id = brandString<JobId>('bash-deadbeefdeadbeef')
     const event = { jobId: id, owner: session.id, kind: 'bash', label: 'owned', startedAt: 1 }
     session.append('job/registered', event)
@@ -621,7 +630,7 @@ describe('job_output', () => {
       isError: true, error: { info: { code: 'JOB_OUTCOME_UNKNOWN' } },
     })
 
-    const foreign = Session.create(brandString<SessionId>('other-owner'))
+    const foreign = await createUnpublishedSession(ctx, { id: brandString<SessionId>('other-owner') })
     foreign.append('job/settled', { ...event, finishedAt: 2, status: 'completed', cause: 'producer', producerReported: true })
     const other = await fakeAgent(ctx, foreign.id, {}, foreign)
     expect(await call(ctx, 'job_output', { job_id: id }, other)).toMatchObject({
@@ -634,6 +643,7 @@ describe('job_list', () => {
   it('is the only parallel-safe job tool', async () => {
     const { ctx } = await setup()
     expect(ctx.tools.get('job_list')?.isConcurrencySafe?.({})).toBe(true)
+    expect(['job_output', 'job_list', 'job_kill'].map(name => ctx.tools.get(name)?.host)).toEqual(['independent', 'independent', 'independent'])
     for (const name of ['job_output', 'job_kill']) {
       expect(ctx.tools.get(name)).toBeDefined()
       expect(ctx.tools.get(name)).not.toHaveProperty('isConcurrencySafe')
@@ -805,10 +815,11 @@ describe('completion notices across scoped mounts', () => {
    */
   it('delivers one notice from the owning scope when two mounts share the registry', async () => {
     const ctx = new Context()
+    await ctx.plugin(MemorySessionDataService)
+    await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
-    await ctx.plugin(SessionProjectionRegistry)
-    await ctx.plugin(NativeToolExecutor)
+    await ctx.plugin(NativeToolRegistry)
     await ctx.plugin(AgentRegistry)
     await ctx.plugin(LocalJobRegistry)
 

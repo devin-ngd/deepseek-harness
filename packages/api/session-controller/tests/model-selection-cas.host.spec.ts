@@ -2,7 +2,7 @@
 
 import { Context } from '@deepseek-ai/cordis'
 import type { SessionModelSelectionSnapshot } from '@deepseek-ai/dsh-api-session-controller'
-import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createLiveSession, mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { LlmAdapter, ReasoningEffortId, type GenerateOptions, type LlmResolvedModelInfo, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { remoteMethods } from '@deepseek-ai/dsh-typert-protocol'
@@ -216,7 +216,7 @@ describe('Host native model selection comparison', () => {
     const ctx = new Context()
     onTestFinished(() => ctx.fiber.dispose())
     await mountAgentLoopTestDependencies(ctx)
-    const session = ctx.sessions.create()
+    const session = await createLiveSession(ctx, { id: SessionId('late-selection') })
     session.append('model/selection', director)
     const latest = session.append('model/selection', director)
     const revision = await ctx.sessionProjections.register(modelSelectionRevisionProjection)

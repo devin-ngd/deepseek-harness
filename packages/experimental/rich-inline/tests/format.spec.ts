@@ -2,7 +2,8 @@
 import { describe, expect, it } from 'vitest'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import SessionStore from '@deepseek-ai/dsh-session'
+import { createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+import SessionStore from '@deepseek-ai/dsh-session-store'
 import { Context } from '@deepseek-ai/cordis'
 import { explicitTextRequested, outputFormatProblem } from '../src/host/format.ts'
 
@@ -23,8 +24,9 @@ describe('final output contract', () => {
   it('reads the human opt-out before runtime context, format notices and continuation prompts', async () => {
     const ctx = new Context()
     await ctx.plugin(SessionStore)
+    await ctx.plugin(MemorySessionDataService)
     try {
-      const session = ctx.sessions.create(SessionId('format-opt-out'))
+      const session = await createLiveSession(ctx, { id: SessionId('format-opt-out') })
       const events: import('@deepseek-ai/dsh-session').SessionEvent[] = []
       ctx.on('session/event', (_session, event) => { events.push(event) })
       session.append('user/message', createUserMessage({ content: [{ type: 'text', text: '用 Markdown 列出结果' }], source: { kind: 'user' } }), { surfaceOp: 'append' })

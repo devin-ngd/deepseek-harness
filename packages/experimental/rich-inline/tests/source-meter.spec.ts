@@ -2,7 +2,9 @@
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { AssistantStreamAccumulator, createAssistantMessage } from '@deepseek-ai/dsh-llm'
-import { canonicalHeader, isSurfaceEvent, Session, SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore, { canonicalHeader } from '@deepseek-ai/dsh-session-store'
+import { createUnpublishedSession, MemorySessionDataService, replaySessionFixture } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { isSurfaceEvent, SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import { offloadRichSources, richSourceProjection } from '../src/host/source.ts'
@@ -11,10 +13,13 @@ describe('source offload token measurement', () => {
   it('retains the projection prefix at each usage anchor during cold and partial replay', async () => {
     const ctx = new Context()
     try {
-      new SessionProjectionRegistry(ctx)
+      await ctx.plugin(SessionStore)
+      await ctx.plugin(MemorySessionDataService)
+      await ctx.plugin(SessionProjectionRegistry)
+      ctx.sessions.registerMessageProjection(richSourceProjection)
       const meter = new TokenMeter(ctx)
       const projections = [richSourceProjection]
-      const session = Session.create(SessionId('source-meter'), undefined, undefined, undefined, projections)
+      const session = await createUnpublishedSession(ctx, { id: SessionId('source-meter'), projections })
       const header = canonicalHeader({ config: { provider: 'fixed', model: 'fixed' } })
       const content = ['first', 'second'].map(key => ({ type: 'text' as const,
         text: '```rich-html\n' + JSON.stringify({ key, html: `<p>${key}</p>`.repeat(500), css: '', js: '',
@@ -24,7 +29,7 @@ describe('source offload token measurement', () => {
       const source = session.append('assistant/message', { turn: 1, step: 1, stream: [],
         message: createAssistantMessage({ content, source: header.config }) }, { surfaceOp: 'append' })
       session.append('step/end', { turn: 1, step: 1 })
-      const selection = Session.create(session.id, session.snapshotEvents(), undefined, undefined, [richSourceProjection])
+      const selection = await createUnpublishedSession(ctx, { id: session.id, seed: session.snapshotEvents(), projections })
       expect(offloadRichSources(selection, selection.snapshotEvents(), 1)).toBe(2)
       const decision = selection.snapshotEvents().find(event => event.type === 'rich-inline/source-offload')
       if (decision?.type !== 'rich-inline/source-offload') throw new Error('missing source decisions')
@@ -33,8 +38,8 @@ describe('source offload token measurement', () => {
       session.append('rich-inline/source-offload', { targets: [first] })
       session.append('session/end-seed', {})
       meter.measure(session)
-      const restore = () => Session.fromRestore(session.id, session.snapshotEvents(), session.header,
-        session.inheritedEventCount, 'shared-frozen', [richSourceProjection])
+      const restore = () => replaySessionFixture(ctx, { id: session.id, events: session.snapshotEvents(),
+        header: session.header, inheritedEventCount: session.inheritedEventCount, eventState: 'shared-frozen', projections })
       const partial = restore()
       meter.measure(partial)
 

@@ -6,11 +6,14 @@ import { randomUUID } from 'node:crypto'
 import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import AgentRegistry, { type Agent } from '@deepseek-ai/dsh-agent'
-import SessionStore, { SessionId, SessionLogOffset, SessionSeq } from '@deepseek-ai/dsh-session'
+import { SessionId, SessionLogOffset, SessionSeq } from '@deepseek-ai/dsh-session'
+import { createLiveSession, replaySessionFixture, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+import SessionStore from '@deepseek-ai/dsh-session-store'
 import type { Session, SessionEvent, UserMessage } from '@deepseek-ai/dsh-session'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
 import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { SessionQueryError, type SessionObservation } from '@deepseek-ai/dsh-session-query'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { createAssistantMessage, createToolResultMessage, createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
@@ -91,12 +94,13 @@ async function harness(root?: string, seed: readonly SessionEvent[] = [], config
   await ctx.plugin(StorageJson, { root: dir })
   await ctx.plugin(StorageDomain, { backend: 'json' })
   await ctx.plugin(SessionStore)
+  await ctx.plugin(MemorySessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolExecutor)
-  const session = ctx.sessions.create(options.sessionId ?? SessionId('session-rich-unit'), { seed, ...(options.origin ? { meta: { origin: options.origin } } : {}) })
+  await ctx.plugin(NativeToolRegistry)
+  const session = await createLiveSession(ctx, { id: options.sessionId ?? SessionId('session-rich-unit'), seed, ...(options.origin ? { meta: { origin: options.origin } } : {}) })
   const pending: UserMessage[] = []
   const nextStep: UserMessage[] = []
   for (const event of seed) {
@@ -142,37 +146,30 @@ async function harness(root?: string, seed: readonly SessionEvent[] = [], config
   const host = ctx.richInline
   const assemble = async () => {
     const signal = new AbortController().signal
-    const toolSet = await ctx.tools.resolve({ agent, modelSelection, signal })
-    try {
-      return await ctx.systemPrompt.assemble({ scope: agent, agent, modelSelection, signal, toolSet })
-    } finally {
-      toolSet.dispose()
-    }
+    const suppressed = ctx.bail('tools/suppress-model', agent)
+    const toolStep = ToolStep.capture(suppressed === true ? { getAll: () => [] } : ctx.tools, agent)
+    return await ctx.systemPrompt.assemble({ scope: agent, agent, modelSelection, signal, toolStep })
   }
   const tool = async (name: string, args: Record<string, unknown>, admitted = true, ptc = false) => {
     const callId = ToolCallId(`unit-${randomUUID()}`)
     const argumentsJson = JSON.stringify(args)
     const signal = new AbortController().signal
-    const toolSet = admitted ? await ctx.tools.resolve({ agent, modelSelection, signal }) : undefined
-    try {
-      session.append('tool/call', { turn: 1, step: 1, callId, name, arguments: argumentsJson })
-      const batch = await ctx.tools.execute({
-        agent, signal, calls: [{ type: 'tool-call', id: callId, name, arguments: argumentsJson }],
-        ...toolSet === undefined ? {} : { toolSet },
-      })
-      const result = batch.results[0]?.result
-      if (result === undefined) throw new Error('Executor omitted the fixture tool result')
-      if (ptc) {
-        session.append('tool/ptc-dispatch', { rootCallId: callId, parentCallId: callId, subCallId: callId, name,
-          arguments: args, content: result.content, isError: result.isError })
-      } else {
-        session.append('tool/result', { turn: 1, step: 1, message: createToolResultMessage({ callId, content: result.content, isError: result.isError }),
-          ...result.meta === undefined ? {} : { meta: result.meta } }, { surfaceOp: 'append' })
-      }
-      return result
-    } finally {
-      toolSet?.dispose()
+    const toolStep = admitted ? ToolStep.capture(ctx.tools, agent) : undefined
+    session.append('tool/call', { turn: 1, step: 1, callId, name, arguments: argumentsJson })
+    const batch = await ctx.tools.execute({
+      agent, signal, calls: [{ type: 'tool-call', id: callId, name, arguments: argumentsJson }],
+      ...toolStep === undefined ? {} : { toolStep },
+    })
+    const result = batch.results[0]?.result
+    if (result === undefined) throw new Error('Executor omitted the fixture tool result')
+    if (ptc) {
+      session.append('tool/ptc-dispatch', { rootCallId: callId, parentCallId: callId, subCallId: callId, name,
+        arguments: args, content: result.content, isError: result.isError })
+    } else {
+      session.append('tool/result', { turn: 1, step: 1, message: createToolResultMessage({ callId, content: result.content, isError: result.isError }),
+        ...result.meta === undefined ? {} : { meta: result.meta } }, { surfaceOp: 'append' })
     }
+    return result
   }
   const publish = async (blockId?: RichBlockId, values: Record<string, unknown> = {}, stateSchemaVersion = 1) => {
     const result = await tool('rich_inline_publish', { html: '<div id="any"><form><input name="last"><button>Submit</button></form></div>',
@@ -370,7 +367,7 @@ describe('code-only assistant messages', () => {
     h.session.append('assistant/message', { turn: 1, step: 1, message, stream: [] }, { surfaceOp: 'append' })
     let disposed = false
     const observation: SessionObservation = {
-      source: 'live',
+      source: 'live', data: h.session.readonlyView(),
       get header() {
         if (disposed) throw new Error('observation was released before mount used it')
         return h.session.header
@@ -470,12 +467,7 @@ describe('RichInline Host', () => {
     expect(assembly.sections.some(section => section.name === 'rich-inline:authoring' && section.text.length > 0)).toBe(false)
     expect(assembly.contexts.some(context => context.name === 'rich-inline:output-format' && context.text.length > 0)).toBe(false)
     expect(assembly.tools.some(tool => tool.name.startsWith('rich_inline_'))).toBe(false)
-    const toolSet = await child.ctx.tools.resolve({ agent: child.agent, modelSelection, signal: new AbortController().signal })
-    try {
-      expect(child.ctx.tools.definitions(child.agent, toolSet).some(tool => tool.name.startsWith('rich_inline_'))).toBe(false)
-    } finally {
-      toolSet.dispose()
-    }
+    expect(child.ctx.tools.getAll(child.agent).some(tool => tool.name.startsWith('rich_inline_'))).toBe(false)
     for (const name of ['rich_inline_publish', 'rich_inline_read', 'rich_inline_update', 'rich_inline_complete', 'rich_inline_progress']) {
       expect((await child.tool(name, {})).isError).toBe(true)
       expect((await child.tool(name, {}, false)).isError).toBe(true)
@@ -907,40 +899,15 @@ describe('RichInline Host', () => {
       expect((await h.host.status({ sessionId: m.snapshot.scope.sessionId, mountId: m.mountId, actionId: request.actionId })).state).toBe('running')
     })
   })
-  it('observes events through the compatibility path while hot recovery waits', async () => {
-    const started = Promise.withResolvers<undefined>()
-    const release = Promise.withResolvers<undefined>()
-    const selected = Promise.withResolvers<{ ctx: Context; session: Session }>()
-    const mounting = harness(undefined, [], {}, {
-      beforeRichMount(ctx, session) {
-        selected.resolve({ ctx, session })
-        const read = session.readHistoryPages.bind(session)
-        vi.spyOn(session, 'readHistoryPages').mockImplementation((options) => {
-          const pages = read(options)
-          return { async *[Symbol.asyncIterator]() {
-            started.resolve(undefined)
-            await release.promise
-            yield* pages
-          } }
-        })
+  it('reads existing turns from Session Data when hot-loaded without paging the full log', async () => {
+    const h = await harness(undefined, [], {}, {
+      beforeRichMount(_ctx, session) {
+        session.append('turn/start', { turn: 12 })
+        vi.spyOn(session, 'readHistoryPages').mockImplementation(() => { throw new Error('redundant history read') })
       },
     })
-    try {
-      const { session } = await selected.promise
-      await started.promise
-      const snapshot = vi.spyOn(session, 'snapshotEvents')
-      session.append('turn/start', { turn: 7 })
-      session.append('user/message', createUserMessage({ content: [{ type: 'text', text: 'during recovery' }], source: { kind: 'user' } }), { surfaceOp: 'append' })
-      expect(snapshot).toHaveBeenCalled()
-      release.resolve(undefined)
-      await mounting
-      snapshot.mockClear()
-      session.append('user/message', createUserMessage({ content: [{ type: 'text', text: 'after recovery' }], source: { kind: 'user' } }), { surfaceOp: 'append' })
-      expect(snapshot).not.toHaveBeenCalled()
-    } finally {
-      release.resolve(undefined)
-      await mounting.catch(() => {})
-    }
+    h.session.append('turn/end', { turn: 12, reason: { kind: 'completed' } })
+    expect(h.session.readHistoryPages).not.toHaveBeenCalled()
   })
   it('captures the correct turn when its event listener precedes projection drive', async () => {
     const h = await harness()
@@ -973,14 +940,12 @@ describe('RichInline Host', () => {
   it('keeps a restored non-JSON Session on the synchronous compatibility path', async () => {
     let restored: Session | undefined
     let detach: (() => void) | undefined
-    const warnings: string[] = []
     const h = await harness(undefined, [], {}, {
       beforeRichMount(ctx, session) {
-        vi.spyOn(ctx.logger, 'warn').mockImplementation((message) => { warnings.push(String(message)) })
         const id = SessionId('rich-incompatible-history')
-        restored = ctx.sessions.prepare(id, {
-          seed: [{ type: 'turn/start', seq: SessionSeq(0), time: 1, data: { turn: Number.NaN } }],
-          meta: { ...session.header, id }, inheritedEventCount: SessionLogOffset(0), eventState: 'detached',
+        restored = replaySessionFixture(ctx, {
+          id, events: [{ type: 'turn/start', seq: SessionSeq(0), time: 1, data: { turn: Number.NaN } }],
+          header: { ...session.header, id }, inheritedEventCount: SessionLogOffset(0), eventState: 'detached',
         })
         detach = ctx.sessions.enter(restored)
         ctx.sessions.announce(restored)
@@ -988,7 +953,6 @@ describe('RichInline Host', () => {
     })
     try {
       if (restored === undefined) throw new Error('missing restored Session')
-      expect(warnings.some(message => message.includes('using synchronous compatibility reader'))).toBe(true)
       const snapshot = vi.spyOn(restored, 'snapshotEvents')
       restored.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
       expect(snapshot).toHaveBeenCalled()
@@ -1001,48 +965,13 @@ describe('RichInline Host', () => {
       detach?.()
     }
   })
-  it('rejects activation when preparation fails for an unexpected reason', async () => {
-    const failure = new Error('unexpected history failure')
+  it('rejects activation when the turn projection cannot register', async () => {
+    const failure = new Error('unexpected registration failure')
     await expect(harness(undefined, [], {}, {
-      beforeRichMount(_ctx, session) {
-        vi.spyOn(session, 'readHistoryPages').mockImplementation(() => { throw failure })
+      beforeRichMount(ctx) {
+        vi.spyOn(ctx.sessionProjections, 'register').mockImplementation(() => { throw failure })
       },
     })).rejects.toBe(failure)
-  })
-  it('drains a hot recovery when the plugin owner is disposed', async () => {
-    const started = Promise.withResolvers<undefined>()
-    const release = Promise.withResolvers<undefined>()
-    const selected = Promise.withResolvers<Context>()
-    const mounting = harness(undefined, [], {}, {
-      beforeRichMount(ctx, session) {
-        selected.resolve(ctx)
-        const read = session.readHistoryPages.bind(session)
-        vi.spyOn(session, 'readHistoryPages').mockImplementation((options) => {
-          const pages = read(options)
-          return { async *[Symbol.asyncIterator]() {
-            started.resolve(undefined)
-            await release.promise
-            yield* pages
-          } }
-        })
-      },
-    })
-    const outcome = mounting.then(() => 'mounted', () => 'disposed')
-    const ctx = await selected.promise
-    try {
-      await started.promise
-      const fiber = [...ctx.registry.get(RichInline)!.fibers][0]!
-      const closing = fiber.dispose()
-      expect(fiber.uid).toBeNull()
-      release.resolve(undefined)
-      await closing
-      await outcome
-      expect(ctx.get('richInline')).toBeUndefined()
-    } finally {
-      release.resolve(undefined)
-      await ctx.fiber.dispose()
-      await outcome
-    }
   })
   it('does not process a claim when the latest turn start has malformed data', async () => {
     const h = await harness()
@@ -1172,7 +1101,7 @@ describe('RichInline Host', () => {
       beforeRichMount(ctx) {
         const query = ctx.sessionQuery.observeSession.bind(ctx.sessionQuery)
         const observation: SessionObservation = {
-          source: 'prepared', header: h.session.header, events, cursor: events.at(-1)?.seq ?? -1,
+          source: 'prepared', data: h.session.readonlyView(), header: h.session.header, events, cursor: events.at(-1)?.seq ?? -1,
           inheritedEventCount: h.session.inheritedEventCount, retain: () => observation, [Symbol.dispose]() {},
         }
         vi.spyOn(ctx.sessionQuery, 'observeSession').mockImplementation((sessionId, options) => {

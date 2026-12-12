@@ -22,13 +22,13 @@ import { extractTextContent } from '@deepseek-ai/dsh-llm/message'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { APPROVAL_POLICIES, setApprovalPolicy, type ApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
-import { SessionHistoryCopyError } from '@deepseek-ai/dsh-session'
-import type { Session, SessionEvent, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
+import type { SessionEvent, SessionId, SessionLogOffset, SessionOrigin } from '@deepseek-ai/dsh-session'
 import { SessionQueryError } from '@deepseek-ai/dsh-session-query'
 // Empty type imports carry the loader Context merge for the settlement await,
 // the cmdline Context merge for the appExit host value, and the sessionQuery
-// Context merge for exact Session adoption.
+// and agentPresets Context merges for exact Session adoption.
 import type {} from '@deepseek-ai/cordis-plugin-loader'
+import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type {} from '@deepseek-ai/dsh-cmdline'
 import type {} from '@deepseek-ai/dsh-session-query'
 import type {} from '@deepseek-ai/dsh-subagent'
@@ -69,7 +69,8 @@ export const Config: z<Config> = z.object({
 
 /** Outcome of one owned run interval. */
 interface RunOutcome {
-  lastTerminal?: SessionEvent['seq']
+  /** Whether the interval has opened a turn; earlier events are not part of the run. */
+  started: boolean
   text: string
   reason: SessionEvent<'turn/end'>['data']['reason'] | undefined
 }
@@ -82,35 +83,28 @@ interface HeadlessIo {
   exit(code: number): void
 }
 
-/** Stop the invocation's Session observers on every exit path. */
-class RunObservers extends AbortController {
-  [Symbol.dispose](): void { this.abort() }
-}
-
-/** Fold only commits belonging to this invocation, including commits during flush. */
-function observeOutcome(session: Session, signal: AbortSignal): RunOutcome {
-  const outcome: RunOutcome = { text: '', reason: undefined }
-  let started = false
-  session.onCommit((events) => {
-    for (const event of events) {
-      if (event.type === 'turn/start') {
-        started = true
-        outcome.reason = undefined
-      } else if (started && event.type === 'assistant/message') {
-        const text = extractTextContent(event.data.message.content)
-        if (text !== '') outcome.text = text
-      } else if (event.type === 'turn/end') {
-        outcome.lastTerminal = event.seq
-        if (started) outcome.reason = event.data.reason
-      }
-    }
-  }, signal)
-  return outcome
+/**
+ * Fold one event of the interval that starts at `firstSeq`: keep the last
+ * assistant text; only the final turn can establish completion.
+ */
+function summarize(outcome: RunOutcome, firstSeq: SessionLogOffset, event: SessionEvent): void {
+  if (event.seq < firstSeq) return
+  if (event.type === 'turn/start') {
+    outcome.started = true
+    outcome.reason = undefined
+    return
+  }
+  if (!outcome.started) return
+  if (event.type === 'assistant/message') {
+    const joined = extractTextContent(event.data.message.content)
+    if (joined !== '') outcome.text = joined
+  }
+  if (event.type === 'turn/end') outcome.reason = event.data.reason
 }
 
 /**
  * Project provider-reported reasoning from one owned run to stderr as it is
- * streamed, while keeping final outcome derivation on the durable log.
+ * streamed, while keeping final outcome derivation on committed Session events.
  * @param ctx - plugin context carrying the live Assistant frame feed.
  * @param agent - the exact Agent whose reasoning belongs to this invocation.
  * @param stderr - progress output sink.
@@ -177,32 +171,25 @@ function streamReasoning(
 /** The Session facts that decide whether the runner may drive it directly. */
 interface AdoptableHeader {
   cwd?: string | undefined
-  origin?: 'subagent' | undefined
-  agentPreset?: string | undefined
+  origin?: SessionOrigin | undefined
 }
 
-/** Null records a malformed selection even if a later event selects a valid preset. */
-type Preset = string | null | undefined
-
-function currentPreset(preset: Preset, events: readonly SessionEvent[]): Preset {
-  if (preset === null) return null
-  for (const event of events) {
-    const candidate: { type: string; data?: unknown } = event
-    if (candidate.type !== 'agent-preset/selected') continue
-    const data = candidate.data
-    if (typeof data !== 'object' || data === null || !('agentPreset' in data)
-      || typeof data.agentPreset !== 'string' || data.agentPreset === '') return null
-    preset = data.agentPreset
+/**
+ * The registry whose projection records the preset a Session currently runs
+ * under. The header names only the creation-time preset, which a blank Session
+ * can replace.
+ */
+function requirePresets(ctx: Context): Context['agentPresets'] {
+  const presets = ctx.get('agentPresets')
+  if (presets === undefined) {
+    throw new Error('headless --session-id requires the agentPresets service; the dsh-headless bundle mounts it')
   }
-  return preset
+  return presets
 }
 
 /** Reject a Session the one-shot runner must not adopt. */
-function assertAdoptable(header: AdoptableHeader, preset: Preset, sessionId: SessionId, cwd: string): void {
-  if (preset === null) {
-    throw new Error(`session "${sessionId}" records a malformed agent-preset/selected event and cannot be adopted`)
-  }
-  if (preset !== undefined) {
+function assertAdoptable(header: AdoptableHeader, preset: string | null, sessionId: SessionId, cwd: string): void {
+  if (preset !== null) {
     // This bundle composes no preset roster, so resuming the session here would
     // silently run it under the headless tools and prompts instead of the
     // composition its log records.
@@ -221,32 +208,6 @@ function assertAdoptable(header: AdoptableHeader, preset: Preset, sessionId: Ses
   }
 }
 
-/** Join a fixed history prefix to subsequent commits before the task can be submitted. */
-async function observeAdoption(
-  session: Session, query: Context['sessionQuery'], cwd: string, signal: AbortSignal,
-): Promise<() => void> {
-  let tail: Preset
-  session.onCommit((events) => { tail = currentPreset(tail, events) }, signal)
-  let prefix: Preset = session.header.agentPreset
-  try {
-    for await (const page of session.readHistoryPages({ signal })) {
-      prefix = currentPreset(prefix, page)
-      if (prefix === null) break
-    }
-  } catch (error) {
-    if (!(error instanceof SessionHistoryCopyError)) throw error
-    // Restored records may contain unrelated fields that cannot be copied as JSON.
-    // The live observation retains the original records at its captured cursor.
-    using cut = await query.observeSession(session.id, { projectionMode: 'none', signal })
-    if (cut.source !== 'live' || cut.header !== session.header) throw error
-    prefix = currentPreset(session.header.agentPreset, cut.events)
-  }
-  return () => {
-    const preset = prefix === null || tail === null ? null : tail ?? prefix
-    assertAdoptable(session.header, preset, session.id, cwd)
-  }
-}
-
 /**
  * Resolve the Agent for one run: adopt the persisted Session with the requested
  * id. The identity must already exist, and no Agent may be live under it; a
@@ -258,8 +219,7 @@ async function observeAdoption(
  * @param agentOptions - provider/model pair for this run.
  * @param setup - per-Agent scope setup installing the model selection.
  * @param cwd - working directory resolved in the mounted filesystem.
- * @param signal - lifetime of the attached Session observer.
- * @returns the resumed Agent and its synchronous admission check.
+ * @returns the resumed Agent.
  */
 async function resolveAgent(
   ctx: Context,
@@ -268,8 +228,7 @@ async function resolveAgent(
   agentOptions: AgentOptions,
   setup: (agentCtx: Context, agent: Agent) => void | Promise<void>,
   cwd: string,
-  signal: AbortSignal,
-): Promise<{ agent: Agent; checkAdoption: () => void }> {
+): Promise<Agent> {
   // Resuming promises the caller a log a later process can continue. Without a
   // durable log the run would succeed, print the id, and still lose the whole
   // history at exit, so a miscomposed profile fails loud before the resume.
@@ -282,6 +241,7 @@ async function resolveAgent(
   if (query === undefined) {
     throw new Error('headless --session-id requires the sessionQuery service; dsh-base provides it')
   }
+  const presets = requirePresets(ctx)
   const live = agents.get(sessionId)
   if (live !== undefined) {
     // A live Agent already has an owner that may still drive it, and `whenIdle`
@@ -290,20 +250,22 @@ async function resolveAgent(
     // The runner cannot claim an exclusive interval over an Agent it did not
     // create, so it refuses the identity; the adoptability rules run first so a
     // real mismatch is named instead of the generic refusal.
-    const check = await observeAdoption(live.session, query, cwd, signal)
-    check()
+    assertAdoptable(live.session.header, presets.presetForSession(live.session), sessionId, cwd)
     throw new Error(`session "${sessionId}" is live in this process, so the one-shot runner cannot own an exclusive run interval`)
   }
   try {
     using observation = await query.observeSession(sessionId)
-    assertAdoptable(observation.header, currentPreset(observation.header.agentPreset, observation.events), sessionId, cwd)
+    const observedPreset = observation.projections?.values.agentPreset
+    if (observedPreset === undefined) {
+      throw new Error(`session "${sessionId}" was observed without its agent preset projection, so it cannot be adopted`)
+    }
+    assertAdoptable(observation.header, observedPreset, sessionId, cwd)
     const { agent } = await agents.resume({ resumeSessionId: sessionId, agentOptions, setup })
     // The observation is a snapshot: another writer may have appended a preset
-    // selection before this process took the write lease. Re-check the log
+    // selection before this process took the write lease. Re-check the Session
     // resume actually attached, now that no other process can append.
-    const checkAdoption = await observeAdoption(agent.session, query, cwd, signal)
-    checkAdoption()
-    return { agent, checkAdoption }
+    assertAdoptable(agent.session.header, presets.presetForSession(agent.session), sessionId, cwd)
+    return agent
   } catch (error: unknown) {
     if (!(error instanceof SessionQueryError) || error.code !== 'SESSION_QUERY_SESSION_NOT_FOUND') throw error
     // --session-id resumes a conversation that already exists; starting a new
@@ -395,31 +357,51 @@ async function run(ctx: Context, config: Config, io: HeadlessIo): Promise<void> 
   const sessionId = brandString<SessionId>(config.sessionId ?? `session-${randomUUID()}`)
   const fs = ctx.get('fs')
   const cwd = fs === undefined ? process.cwd() : fs.processPath(await fs.resolve('.'))
-  using observers = new RunObservers()
-  const { agent, checkAdoption }: { agent: Agent; checkAdoption?: () => void } = config.sessionId === undefined
-    ? await agents.create({
+  const agent = config.sessionId === undefined
+    ? (await agents.create({
       sessionId,
       meta: { cwd },
       agentOptions,
       setup,
-    })
-    : await resolveAgent(ctx, agents, sessionId, agentOptions, setup, cwd, observers.signal)
+    })).agent
+    : await resolveAgent(ctx, agents, sessionId, agentOptions, setup, cwd)
   await agent.whenIdle()
-  checkAdoption?.()
+  if (config.sessionId !== undefined) {
+    // The resume-time check read a snapshot; an overlay can still append a
+    // preset selection between it and the interval this run now owns, so
+    // re-read the Session the runner holds before submitting the task.
+    assertAdoptable(agent.session.header, requirePresets(ctx).presetForSession(agent.session), sessionId, cwd)
+  }
   if (permissionMode !== undefined && permissions !== undefined) permissions.set(agent.session, permissionMode)
   if (approvalPolicy !== undefined && approval?.overrideOf(agent.session) !== approvalPolicy) {
     setApprovalPolicy(agent.session, approvalPolicy)
   }
-  const outcome = observeOutcome(agent.session, observers.signal)
+  const firstSeq = agent.session.seq
+  const outcome: RunOutcome = { started: false, text: '', reason: undefined }
   const projection = config.json === true ? projectJsonRun(ctx, agent, io.stdout, { cwd }) : undefined
   const stopReasoning = projection === undefined ? streamReasoning(ctx, agent, io.stderr) : undefined
   let failure: { error: unknown; atOffset: SessionLogOffset } | undefined
   const stopErrors = ctx.on('agent/error', ({ agent: subject, error }) => {
     if (subject === agent) failure = { error, atOffset: agent.session.seq }
   })
+  const stopTerminals = ctx.on('session/event', (session, event) => {
+    if (session === agent.session && event.type === 'turn/end'
+      && failure !== undefined && event.seq >= failure.atOffset) failure = undefined
+  })
+  // The Agent's own scope keeps this listener until the Agent is idle, so a
+  // tree disposal that removes the listeners above still folds the cancelled turn.
+  // Dispatch discards a listener exception; keep the first for the read below.
+  let foldFailure: { error: unknown } | undefined
+  const stopOutcome = agent.ctx.on('session/event', (session, event) => {
+    if (session !== agent.session || foldFailure !== undefined) return
+    try {
+      summarize(outcome, firstSeq, event)
+    } catch (error: unknown) {
+      foldFailure = { error }
+    }
+  })
   try {
     try {
-      checkAdoption?.()
       agent.followup(createUserMessage({
         content: [{ type: 'text', text: task }],
         source: { kind: 'user' },
@@ -436,7 +418,8 @@ async function run(ctx: Context, config: Config, io: HeadlessIo): Promise<void> 
       stopReasoning?.()
     }
     await sessions.flush(agent.session)
-    if (failure !== undefined && (outcome.lastTerminal === undefined || outcome.lastTerminal < failure.atOffset)) throw failure.error
+    if (failure !== undefined) throw failure.error
+    if (foldFailure !== undefined) throw foldFailure.error
     if (projection === undefined) io.stdout.write(outcome.text + '\n')
     else projection.finish(outcome.text, outcome.reason)
     if (outcome.reason?.kind === 'error') {
@@ -445,6 +428,8 @@ async function run(ctx: Context, config: Config, io: HeadlessIo): Promise<void> 
     io.exit(outcome.reason?.kind === 'completed' ? 0 : 1)
   } finally {
     stopErrors()
+    stopTerminals()
+    stopOutcome()
     projection?.dispose()
   }
 }

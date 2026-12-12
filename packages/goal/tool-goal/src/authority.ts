@@ -6,12 +6,15 @@ import type { GoalView } from '@deepseek-ai/dsh-goal'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
-import type { GoalAuthorityState } from './authority-projection.ts'
+import type { GoalToolTurnState, OpenTurnAuthority } from './projection.ts'
 
-/** The calling agent plus the current-turn authority captured for one tool call. */
+/** Read a Session's open-turn authority inputs at its current cursor. */
+export type GoalToolTurnReader = (session: Session) => GoalToolTurnState
+
+/** The calling agent plus the authority inputs of its open turn when the call started. */
 export interface GoalToolExecution {
   readonly agent: Agent
-  readonly authority: GoalAuthorityState
+  readonly turn: OpenTurnAuthority
 }
 
 /** Hard authority granted to one state-changing call. */
@@ -25,16 +28,16 @@ function reject(message: string, code = 'GOAL_TOOL_AUTHORITY_REQUIRED'): never {
 }
 
 /**
- * Resolve and authenticate the calling agent and its driver boundary.
+ * Resolve and authenticate the calling agent and its open turn.
  * @param ctx - Context carrying the live agent registry.
  * @param exec - Tool execution metadata supplied by the registry.
- * @param readAuthority - synchronous reader for the Session's current-turn facts.
- * @returns The authenticated agent and its current-turn authority facts.
+ * @param turnOf - Reader of the calling Session's open-turn authority inputs.
+ * @returns The authenticated agent and its open turn's authority inputs.
  */
 export function goalToolExecution(
   ctx: Context,
   exec: ToolRunContext,
-  readAuthority: (session: Session) => GoalAuthorityState,
+  turnOf: GoalToolTurnReader,
 ): GoalToolExecution {
   const agent = exec.agent
   if (agent === undefined) {
@@ -47,12 +50,11 @@ export function goalToolExecution(
       'GOAL_TOOL_DRIVER_REQUIRED',
     )
   }
-  if (ctx.agents.turnBoundaryOf(agent.session).openTurnStartSeq === null) {
+  const turn = turnOf(agent.session)
+  if (turn === null) {
     return reject('goal tools require an open model turn', 'GOAL_TOOL_DRIVER_REQUIRED')
   }
-  const authority = readAuthority(agent.session)
-  if (!authority.active) throw new Error('goal tool authority projection is inconsistent with the open turn')
-  return { agent, authority }
+  return { agent, turn }
 }
 
 /**
@@ -62,13 +64,14 @@ export function goalToolExecution(
  */
 function hasDirectHumanInput(ctx: Context, execution: GoalToolExecution): boolean {
   if (ctx.agents.get(execution.agent.id) !== execution.agent || execution.agent.session.header.origin === 'subagent') return false
-  return execution.authority.directHuman
+  return execution.turn.directHuman
 }
 
 /** Whether this turn is the current goal's exact admitted round. */
 function isMatchingGoalRound(execution: GoalToolExecution, goal: GoalView): boolean {
-  return execution.authority.rounds.some(round => round.goalId === goal.id
-    && round.revision === goal.revision && round.round === goal.roundsStarted)
+  return execution.turn.goalRounds.some(round => round.goalId === goal.id
+    && round.revision === goal.revision
+    && round.round === goal.roundsStarted)
 }
 
 /**

@@ -37,6 +37,4 @@ export const sessionListMetadataDefinition = {
   apply: applySessionListMetadata,
   wire: { viewSchema: sessionListMetadataSchema, view: state => state },
   stateVersion: 2,
-  // A blank version-1 row may have run a command and needs a log read.
-  migrate: (state, version) => version === 1 && !state.blank ? state : undefined,
 } satisfies ProjectionDefinition<'sessionListMetadata', SessionListMetadata>

@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { MessageId } from '@deepseek-ai/dsh-llm/types'
-import type { ChainRenderOpts } from '@deepseek-ai/dsh-client-ui-slots'
+import type { ChainRenderOpts } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ReactNode } from 'react'
 import { useRef } from 'react'
 import type { AssistantBlockOwnerProps } from '../src/client/contract/slots.ts'

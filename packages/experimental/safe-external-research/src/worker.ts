@@ -6,12 +6,14 @@ import AgentRegistry, { type Agent } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type LlmRuntime from '@deepseek-ai/dsh-llm'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import type { SessionId as ParentSessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import type { SessionHandle, SessionPersistence } from '@deepseek-ai/dsh-session-persistence'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import * as nativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as nativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ToolDefinition, ToolExecution } from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
@@ -89,12 +91,13 @@ export async function runWorker(input: WorkerInputs): Promise<{ workerId: string
   try {
     worker.provide('llm', input.llm)
     await worker.plugin(SessionStore)
+    await worker.plugin(PersistedSessionDataService)
     await worker.plugin(SessionProjectionRegistry)
     await worker.plugin(SystemPrompt, {})
     await worker.plugin(ToolRuntime, {})
-    await worker.plugin(nativeToolExecutor)
+    await worker.plugin(nativeToolRegistry)
     await worker.plugin(AgentRegistry)
-    await worker.plugin(AgentLoop, { agents: [], maxParallelToolCalls: 1 })
+    await worker.plugin(AgentLoop, { maxParallelToolCalls: 1 })
     let submitted: ResearchResult | undefined
     let submissions = 0
     let steps = 0

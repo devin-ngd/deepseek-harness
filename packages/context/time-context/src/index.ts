@@ -8,7 +8,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { z as zod } from 'zod'
-import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
+import type { PreStepDecision } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
 declare module '@deepseek-ai/dsh-llm' {
@@ -17,7 +17,6 @@ declare module '@deepseek-ai/dsh-llm' {
   }
 }
 
-import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { Duration } from '@deepseek-ai/dsh-util-time'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import {
@@ -78,31 +77,6 @@ function formatDuration(elapsedMs: number): string {
   if (minutes > 0) parts.push(`${minutes}m`)
   parts.push(`${seconds}s`)
   return parts.join(' ')
-}
-
-/** Collect raw zones after the last matching start within the request's fixed history cut. */
-async function historicalZones(agent: Agent, turn: number, signal: AbortSignal): Promise<string[]> {
-  const zones = new Set<string>()
-  let entered = false
-  const select = (event: SessionEvent): string | true | undefined => {
-    if (event.type === 'turn/start' && event.data.turn === turn) return true
-    if (event.type === 'user/message') return reportedBrowserTimeZone(event.data)
-    return undefined
-  }
-  try {
-    for await (const page of agent.session.readHistoryValues({ signal }, select)) {
-      for (const value of page) {
-        if (value === true) {
-          zones.clear()
-          entered = true
-        } else if (entered && value !== undefined) zones.add(value)
-      }
-    }
-  } catch (error: unknown) {
-    if (signal.aborted && error === signal.reason) return []
-    throw error
-  }
-  return [...zones]
 }
 
 function renderText(
@@ -226,10 +200,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     const previous = step === 1
       ? state.lastMessageTime ?? undefined
       : state.lastTurnInjectionTime ?? undefined
-    const zones = state.browserTurn === turn ? state.browserTimeZones : await historicalZones(agent, turn, signal)
-    // oxlint-disable-next-line typescript/no-unnecessary-condition -- A historical page read can yield after the first check.
-    if (signal.aborted) return decision
-    const browser = deriveBrowserTimeZoneContext(decision.messages, zones)
+    const browser = deriveBrowserTimeZoneContext(decision.messages, state.browserTimeZones)
     const selectedTimeZone = browser.kind === 'resolved' ? browser.timeZone : fallbackTimeZone
     const text = renderText(
       now,
@@ -245,7 +216,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       messages: [
         ...decision.messages,
         createUserMessage({
-          content: [{ type: 'text', text }],
+          // Every interpolated value is a number or canonical zone name, so the body cannot close the frame.
+          content: [{ type: 'text', text: `<system-reminder>\n${text}\n</system-reminder>` }],
           source: { kind: name, form: 'snapshot', sections: [{ name, text }] },
         }),
       ],

@@ -1,12 +1,12 @@
 /** Generic guest embedded in the normal chat message flow, with trusted external controls. */
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { CSSProperties, ReactElement, ReactNode } from 'react'
 import {
   Button, IconCheckCircleOutlineRegular, IconChevronRightOutlineRegular, IconCloseOutlineRegular, IconInfoOutlineRegular,
   IconLoadingOutlineRegular, IconPaperclipOutlineRegular, IconRefreshOutlineRegular, IconSparkleRegular, IconWarningOutlineRegular,
   MarkdownText, Tooltip,
-} from '@deepseek-ai/dsh-client-ui-primitives'
-import type { MarkdownLabels } from '@deepseek-ai/dsh-client-ui-primitives'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { MarkdownLabels } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { MessageId } from '@deepseek-ai/dsh-llm/types'
 import type { RichActionState, RichBlockId } from '../shared/types.ts'
 import type { RichMessageProps } from './slots.ts'
@@ -107,23 +107,33 @@ function RichBlock({ messageId, blockId, useRich, open, close, addFile, update, 
     open(key, messageId, blockId)
     return () => { void close(key).catch((error: unknown) => { console.error('Rich block teardown failed', error) }) }
   }, [open, close, key, messageId, blockId])
+  const incompatible = view?.snapshot?.pendingManifest != null
+    && view.snapshot.pendingManifest.stateSchemaVersion !== view.snapshot.draft.stateSchemaVersion
+  const apply = useCallback((discard: boolean): void => {
+    setBusy(true); setFailure(false)
+    void update(key, discard).catch(() => { setFailure(true) }).finally(() => { setBusy(false); setArchiveChoice(false) })
+  }, [update, key])
+  const selectFile = useCallback(() => input.current?.click(), [])
+  const reload = useCallback(() => { setFailure(false); open(key, messageId, blockId) }, [open, key, messageId, blockId])
+  const dismiss = useCallback(() => { void close(key).catch(() => { setFailure(true) }) }, [close, key])
+  const requestUpdate = useCallback(() => { if (incompatible) setArchiveChoice(true); else apply(false) }, [incompatible, apply])
+  const archive = useCallback(() => { apply(true) }, [apply])
+  const keep = useCallback(() => { setArchiveChoice(false) }, [])
+  const actions = view?.snapshot?.actions
+  const recent = useMemo(() => actions?.slice(-6).map(action => ({
+    action, stop: () => { void cancel(key, action.actionId).catch(() => { setFailure(true) }) },
+  })), [actions, cancel, key])
   if (view === undefined) return null
   if (legacyText !== undefined && view.error?.includes('PLAIN_TEXT_REQUESTED')) return <MarkdownText text={legacyText} labels={labels}/>
   const reservation = view.reservation
-  const incompatible = view.snapshot?.pendingManifest != null
-    && view.snapshot.pendingManifest.stateSchemaVersion !== view.snapshot.draft.stateSchemaVersion
-  const apply = (discard: boolean): void => {
-    setBusy(true); setFailure(false)
-    void update(key, discard).catch(() => { setFailure(true) }).finally(() => { setBusy(false); setArchiveChoice(false) })
-  }
   const loading = view.error === null && (busy || view.snapshot === null)
   const tools: ReactElement[] = []
   if (view.supported && !view.closed) tools.push(<ToolButton key="file" label={t('file')} icon={<IconPaperclipOutlineRegular size={16}/>}
-    disabled={view.snapshot === null || view.snapshot.readOnly} onClick={() => input.current?.click()}/>)
+    disabled={view.snapshot === null || view.snapshot.readOnly} onClick={selectFile}/>)
   if (view.supported && (view.closed || view.error !== null)) tools.push(<ToolButton key="reload" label={t('reload')} icon={<IconRefreshOutlineRegular size={16}/>}
-    onClick={() => { setFailure(false); open(key, messageId, blockId) }}/>)
+    onClick={reload}/>)
   if (view.supported && !view.closed) tools.push(<ToolButton key="close" label={t('close')} icon={<IconCloseOutlineRegular size={16}/>}
-    onClick={() => { void close(key).catch(() => { setFailure(true) }) }}/>)
+    onClick={dismiss}/>)
   const fallback = (reservation === null || view.closed || view.error !== null) && view.snapshot !== null
     ? view.snapshot.manifest.fallbackText
     : view.error !== null && view.snapshot === null ? legacyText ?? fallbackText : undefined
@@ -137,17 +147,17 @@ function RichBlock({ messageId, blockId, useRich, open, close, addFile, update, 
     {legacyText !== undefined && <Notice tone="info" role="status">{t('legacy')}</Notice>}
     {view.repairing && <Notice tone="warning" role="status" busy>{t('repairing')}</Notice>}
     {view.snapshot?.pendingManifest != null && !archiveChoice && <Notice tone="info" role="status" actions={<Button size="sm" variant="primary" disabled={busy}
-      onClick={() => { if (incompatible) setArchiveChoice(true); else apply(false) }}>{t('update')}</Button>}>{t('pending')}</Notice>}
+      onClick={requestUpdate}>{t('update')}</Button>}>{t('pending')}</Notice>}
     {archiveChoice && <Notice tone="warning" role="alert" group={t('archiveWarning')} actions={<>
-      <Button size="sm" variant="primary" disabled={busy} onClick={() => { apply(true) }}>{t('archive')}</Button>
-      <Button size="sm" variant="outline" disabled={busy} onClick={() => { setArchiveChoice(false) }}>{t('keep')}</Button>
+      <Button size="sm" variant="primary" disabled={busy} onClick={archive}>{t('archive')}</Button>
+      <Button size="sm" variant="outline" disabled={busy} onClick={keep}>{t('keep')}</Button>
     </>}>{t('archiveWarning')}</Notice>}
     {(view.error !== null || failure) && <Notice tone="danger" role="alert">{t(view.error?.includes('TOO_LARGE') ? 'sizeError' : 'error')}</Notice>}
     {view.inputWarning && <Notice tone="warning" role="alert">{t('inputWarning')}</Notice>}
     {view.snapshot?.readOnly === true && <Notice tone="neutral" role="status">{t('readOnly')}</Notice>}
-    {view.snapshot?.actions.slice(-6).map(action => <Notice key={action.actionId} tone={ACTION_TONES[action.state]} role="status" busy={!action.terminal}
+    {recent?.map(({ action, stop }) => <Notice key={action.actionId} tone={ACTION_TONES[action.state]} role="status" busy={!action.terminal}
       actions={!action.terminal && action.state !== 'cancel_requested' && !view.closed ? <Button size="sm" variant="outline"
-        onClick={() => { void cancel(key, action.actionId).catch(() => { setFailure(true) }) }}>{t('cancel')}</Button> : undefined}>
+        onClick={stop}>{t('cancel')}</Button> : undefined}>
       {t(action.state)}{action.progress === null ? '' : ` ${action.progress.done}/${action.progress.total}`}
       {action.lateAfterCancel && <span className={css.noticeMeta}>{t('lateAfterCancel')}</span>}
     </Notice>)}
@@ -175,10 +185,12 @@ function Preview({ source, stopped, t, appearance }: { source: string; stopped: 
     return () => { void preview.close().catch((error: unknown) => { console.error('Rich preview cleanup failed', error) }) }
   }, [preview])
   useEffect(() => { preview.update(source) }, [preview, source])
-  const tools = view.reservation === null ? [] : [<ToolButton key="close" label={t('close')} icon={<IconCloseOutlineRegular size={16}/>} onClick={() => {
+  const closePreview = useCallback(() => {
     setDismissed(styled)
     void preview.close().catch((error: unknown) => { console.error('Rich preview close failed', error) })
-  }}/>]
+  }, [preview, styled])
+  const tools = view.reservation === null ? [] : [<ToolButton key="close" label={t('close')}
+    icon={<IconCloseOutlineRegular size={16}/>} onClick={closePreview}/>]
   return <section className={css.block} style={palette} data-rich-theme={appearance.theme} data-rich-inline-preview aria-label={t('label')}>
     <Header t={t} state={t(view.closed ? 'previewClosed' : stopped ? 'incomplete' : 'preview')} live={!view.closed && !stopped} tools={tools}/>
     {view.error && <Notice tone="danger" role="alert">{t('previewError')}</Notice>}

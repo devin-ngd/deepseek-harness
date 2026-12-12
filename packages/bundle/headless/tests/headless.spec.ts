@@ -3,6 +3,7 @@
 import { Readable } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
+import Loader from '@deepseek-ai/cordis-plugin-loader'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import type {
@@ -13,15 +14,19 @@ import type {
   ResumeAgentOptions,
 } from '@deepseek-ai/dsh-agent'
 import AgentDefaultModelConfig from '@deepseek-ai/dsh-agent-default-model'
+import AgentPresets, { agentPresetProjectionDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
 import { type LlmAttemptId, type ReasoningEffortId, type ToolCallId, createAssistantMessage, createToolResultMessage, createUserMessage, type MessageId, type StreamChunk } from '@deepseek-ai/dsh-llm'
-import SessionStore, { SESSION_FORMAT_VERSION, SessionLogOffset, SessionSeq } from '@deepseek-ai/dsh-session'
+import { SessionLogOffset } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SandboxPolicyService from '@deepseek-ai/dsh-sandbox-policy'
 import ApprovalService, { setApprovalPolicy, type ApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
 import type { Session, SessionId, UserMessage } from '@deepseek-ai/dsh-session'
 import { SessionQueryError } from '@deepseek-ai/dsh-session-query'
 import { AgentModel, modelSelectionProjectionDefinition } from '@deepseek-ai/dsh-agent'
-import { createInboxStub, provideWorkingDirectoryFixture } from '@deepseek-ai/dsh-agent-loop-testkit'
+import {
+  MemorySessionDataService, createInboxStub, createLiveSession, provideWorkingDirectoryFixture,
+} from '@deepseek-ai/dsh-agent-loop-testkit'
 import { apply, Config } from '../src/index.ts'
 import SubagentRuntime from '@deepseek-ai/dsh-subagent'
 import { internals } from '../src/runner-internals.ts'
@@ -38,7 +43,17 @@ interface Script {
 interface ObservationStub {
   header: { cwd?: string; origin?: string; parentSession?: string; agentPreset?: string }
   events: readonly { type: string; data: unknown }[]
+  /** Projection values at the cut; a stub that omits the key gets the agent preset its header and events fold to. */
+  projections?: { values: { agentPreset?: string | null } } | undefined
   [Symbol.dispose](): void
+}
+
+/** Complete a stub with the agent preset the registered projection folds from its header and events. */
+function withPresetProjection(stub: ObservationStub): ObservationStub {
+  if ('projections' in stub) return stub
+  const { init, apply } = agentPresetProjectionDefinition
+  const agentPreset = stub.events.reduce((state, event) => apply(state, event as never), init(stub.header as never))
+  return { ...stub, projections: { values: { agentPreset } } }
 }
 
 /** Runner invocation options layered over the scripted Agent factory. */
@@ -60,6 +75,8 @@ interface BenchOptions {
   omitSessionQuery?: boolean
   /** Leave the persistence service unmounted to exercise the fail-loud path. */
   omitPersistence?: boolean
+  /** Leave the agent preset registry unmounted to exercise the fail-loud path. */
+  omitPresets?: boolean
   /** Register a live Agent under `sessionId` before the runner starts. */
   prelive?: boolean
   /** Header facts for that pre-registered live Agent. */
@@ -197,13 +214,19 @@ async function bench(script: Script, options: BenchOptions = {}): Promise<{
     return agent
   }
 
+  await ctx.plugin(MemorySessionDataService)
   await ctx.plugin(SessionStore)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(AgentDefaultModelConfig, { provider: 'test-provider', model: 'test-model' })
+  if (options.omitPresets !== true) {
+    await ctx.plugin(Loader)
+    await ctx.plugin(AgentPresets, {})
+  }
   ctx.agents.setFactory({
     async createAgent(ownerCtx: Context, createOptions: CreateAgentOptions): Promise<AgentHandle> {
-      const session = ctx.sessions.create(createOptions.sessionId, {
+      const session = await createLiveSession(ctx, {
+        id: createOptions.sessionId,
         ...createOptions.meta === undefined ? {} : { meta: createOptions.meta },
       })
       script.before?.(session)
@@ -216,10 +239,11 @@ async function bench(script: Script, options: BenchOptions = {}): Promise<{
       const agent = await mount(ownerCtx, session, resumeOptions)
       return { agent, dispose: () => Promise.resolve() }
     },
+    createFromData: () => Promise.reject(new Error('unexpected createFromData')),
   })
   if (options.omitSessionQuery !== true && (options.sessionId !== undefined || options.observe !== undefined)) {
     const observe = options.observe ?? (() => Promise.reject(new SessionQueryError('missing', 'SESSION_QUERY_SESSION_NOT_FOUND')))
-    ctx.provide('sessionQuery', { observeSession: () => observe() } as never)
+    ctx.provide('sessionQuery', { observeSession: async () => withPresetProjection(await observe()) } as never)
   }
   if (options.omitPersistence !== true) {
     ctx.provide('sessionPersistence', {} as never)
@@ -341,7 +365,7 @@ describe('headless runner', () => {
       } : { permissionMode: 'auto' },
     })
     await test.ctx.plugin(ApprovalService, { policy: 'ask' })
-    if (resume) test.ctx.sessions.create(brandString<SessionId>('session-exact'), { meta: { cwd: process.cwd() } })
+    if (resume) await createLiveSession(test.ctx, { id: brandString<SessionId>('session-exact'), meta: { cwd: process.cwd() } })
     test.ctx.provide('permissionPresets', {
       resolve() {},
       set(session: Session, preset: string) {
@@ -513,7 +537,7 @@ describe('headless runner', () => {
       filesystemCwd: cwd, sessionId: 'session-exact',
       observe: async () => ({ header: { cwd, origin: 'user' }, events: [], [Symbol.dispose]() {} }),
     })
-    test.ctx.sessions.create(brandString<SessionId>('session-exact'), { meta: { cwd } })
+    await createLiveSession(test.ctx, { id: brandString<SessionId>('session-exact'), meta: { cwd } })
     try { expect(await test.run()).toMatchObject({ code: 0, out: 'remote resumed\n' }) }
     finally { await test.ctx.fiber.dispose() }
   })
@@ -609,7 +633,7 @@ describe('headless runner', () => {
     })
     const running = test.run()
     await reasoningAppended.promise
-    const other = test.ctx.sessions.create()
+    const other = await createLiveSession(test.ctx, { id: brandString<SessionId>('headless-reasoning-other-session') })
     other.append('turn/start', { turn: 1 })
     other.append('step/start', { turn: 1, step: 1 })
     test.ctx.emit('agent/assistant-stream', {
@@ -738,31 +762,37 @@ describe('headless runner', () => {
     await test.ctx.fiber.dispose()
   })
 
-  it('derives the answer from commits even when a store notification is replayed during flush', async () => {
+  it('counts only events at or after the offset captured before the task is submitted', async () => {
+    let captured = false
     const test = await bench({
-      afterPrompt(session, message) {
-        appendTurn(session, 1, message, 'committed answer', true)
-        const start = session.snapshotEvents().find(event => event.type === 'turn/start')
-        if (start === undefined) throw new Error('missing committed turn start')
-        test.ctx.on('session/flush', () => { test.ctx.emit('session/event', session, start) })
-        vi.spyOn(session, 'eventAt').mockImplementation(() => { throw new Error('unexpected history scan') })
+      afterPrompt(session, message) { appendTurn(session, 1, message, 'answer below the offset', true) },
+    }, {
+      onWhenIdle(agent) {
+        if (captured) return
+        captured = true
+        // The runner reads its first offset next, so the whole turn falls below it.
+        vi.spyOn(agent.session, 'seq', 'get').mockReturnValueOnce(SessionLogOffset(1_000))
       },
     })
-    expect(await test.run()).toMatchObject({ code: 0, out: 'committed answer\n', err: '' })
+    expect(await test.run()).toMatchObject({ code: 1, out: '\n', err: '' })
     await test.ctx.fiber.dispose()
   })
 
-  it('requires a committed terminal to clear a later Agent failure', async () => {
+  it('fails with the error that folding an interval event threw', async () => {
     const test = await bench({
-      afterPrompt(session, message, agent) {
-        appendTurn(session, 1, message, 'earlier', true)
-        agent.ctx.emit('agent/error', { agent, turn: 2, step: 0, error: new Error('turn failed') })
-        test.ctx.emit('session/event', session, {
-          type: 'turn/end', seq: SessionSeq(session.seq), time: 1, data: { turn: 2, reason: { kind: 'completed' } },
-        })
+      afterPrompt(session, message) {
+        session.append('turn/start', { turn: 1 })
+        session.append('assistant/message', {
+          stream: [], turn: 1, step: 1,
+          message: { ...createAssistantMessage({ content: [], source: { provider: 'test-provider', model: 'test-model' } }), content: [null] },
+        } as never, { surfaceOp: 'append' })
+        appendTurn(session, 2, message, 'later answer', true)
       },
     })
-    expect(await test.run()).toMatchObject({ code: 1, out: '', err: 'dsh: turn failed\n' })
+    const result = await test.run()
+    expect(result.code).toBe(1)
+    expect(result.out).toBe('')
+    expect(result.err).toMatch(/^dsh: Cannot read properties of null/)
     await test.ctx.fiber.dispose()
   })
 
@@ -873,7 +903,7 @@ describe('headless runner', () => {
         [Symbol.dispose]() {},
       }),
     })
-    const session = test.ctx.sessions.create(brandString<SessionId>('session-exact'), { meta: { cwd: process.cwd() } })
+    const session = await createLiveSession(test.ctx, { id: brandString<SessionId>('session-exact'), meta: { cwd: process.cwd() } })
     const history = {
       role: 'user', content: [{ type: 'text', text: 'earlier' }], source: { kind: 'user' }, id: brandString<MessageId>('history'),
     } satisfies UserMessage
@@ -902,7 +932,7 @@ describe('headless runner', () => {
       }),
     })
     try {
-      const session = test.ctx.sessions.create(brandString<SessionId>('session-effort'), { meta: { cwd: process.cwd() } })
+      const session = await createLiveSession(test.ctx, { id: brandString<SessionId>('session-effort'), meta: { cwd: process.cwd() } })
       session.append('model/selection', { provider: 'test-provider', model: savedModel, reasoningEffort: brandString<ReasoningEffortId>('high') })
       expect(await test.run()).toMatchObject({ code: 0, out: 'resumed answer\n', err: '' })
     } finally {
@@ -955,18 +985,27 @@ describe('headless runner', () => {
     await test.ctx.fiber.dispose()
   })
 
-  it('rejects a persisted Session whose preset record names no preset', async () => {
+  it('rejects a persisted Session observed without its agent preset projection', async () => {
     const test = await bench({ afterPrompt: () => {} }, {
       sessionId: 'session-exact',
       observe: () => Promise.resolve({
         header: { cwd: process.cwd() },
-        events: [{ type: 'agent-preset/selected', data: {} }],
+        events: [],
+        projections: undefined,
         [Symbol.dispose]() {},
       }),
     })
     const result = await test.run()
     expect(result.code).toBe(1)
-    expect(result.err).toContain('malformed agent-preset/selected event')
+    expect(result.err).toContain('was observed without its agent preset projection')
+    await test.ctx.fiber.dispose()
+  })
+
+  it('rejects --session-id when the agent preset registry is not mounted', async () => {
+    const test = await bench({ afterPrompt: () => {} }, { sessionId: 'session-exact', omitPresets: true })
+    const result = await test.run()
+    expect(result.code).toBe(1)
+    expect(result.err).toContain('requires the agentPresets service')
     await test.ctx.fiber.dispose()
   })
 
@@ -1099,25 +1138,6 @@ describe('headless runner', () => {
     await test.ctx.fiber.dispose()
   })
 
-  it('reports a malformed live preset record even when a later record is valid', async () => {
-    const test = await bench({
-      before(session) {
-        selectPreset(session, '')
-        selectPreset(session, 'minimal')
-      },
-      afterPrompt: () => {},
-    }, {
-      sessionId: 'session-exact',
-      prelive: true,
-      preliveMeta: { cwd: '/somewhere/else' },
-    })
-    const result = await test.run()
-    expect(result.code).toBe(1)
-    expect(result.err).toContain('malformed agent-preset/selected event')
-    expect(result.out).toBe('')
-    await test.ctx.fiber.dispose()
-  })
-
   it('rejects a preset appended after the observation snapshot was taken', async () => {
     const test = await bench({ afterPrompt: () => {} }, {
       sessionId: 'session-exact',
@@ -1127,7 +1147,7 @@ describe('headless runner', () => {
         [Symbol.dispose]() {},
       }),
     })
-    const session = test.ctx.sessions.create(brandString<SessionId>('session-exact'), { meta: { cwd: process.cwd() } })
+    const session = await createLiveSession(test.ctx, { id: brandString<SessionId>('session-exact'), meta: { cwd: process.cwd() } })
     selectPreset(session, 'minimal')
     const result = await test.run()
     expect(result.code).toBe(1)
@@ -1145,69 +1165,11 @@ describe('headless runner', () => {
       }),
       onWhenIdle: (agent) => { selectPreset(agent.session, 'minimal') },
     })
-    test.ctx.sessions.create(brandString<SessionId>('session-exact'), { meta: { cwd: process.cwd() } })
+    await createLiveSession(test.ctx, { id: brandString<SessionId>('session-exact'), meta: { cwd: process.cwd() } })
     const result = await test.run()
     expect(result.code).toBe(1)
     expect(result.err).toContain('runs under agent preset "minimal"')
     expect(result.out).toBe('')
-    await test.ctx.fiber.dispose()
-  })
-
-  it.each(['', 'concurrent'])('rejects selection %j committed while the captured prefix is being read', async (preset) => {
-    const afterPrompt = vi.fn()
-    const test = await bench({ afterPrompt }, {
-      sessionId: 'session-exact',
-      observe: async () => ({ header: { cwd: process.cwd() }, events: [], [Symbol.dispose]() {} }),
-    })
-    const session = test.ctx.sessions.create(brandString<SessionId>('session-exact'), { meta: { cwd: process.cwd() } })
-    const read = session.readHistoryPages.bind(session)
-    vi.spyOn(session, 'readHistoryPages').mockImplementation((options) => {
-      const prefix = read(options)
-      queueMicrotask(() => {
-        selectPreset(session, preset)
-        if (preset === '') selectPreset(session, 'later-valid')
-      })
-      return prefix
-    })
-    const result = await test.run()
-    expect(result.code).toBe(1)
-    expect(result.err).toContain(preset === '' ? 'malformed agent-preset/selected' : 'runs under agent preset "concurrent"')
-    expect(afterPrompt).not.toHaveBeenCalled()
-    await test.ctx.fiber.dispose()
-  })
-
-  it('adopts a restored log with unrelated fields that cannot be copied as JSON', async () => {
-    const id = brandString<SessionId>('restored')
-    const observe = vi.fn(async (): Promise<ObservationStub & { source: 'live' }> => ({
-      source: 'live', header: session.header, events: session.snapshotEvents(), [Symbol.dispose]() {},
-    }))
-    const test = await bench({
-      afterPrompt(current, message) { appendTurn(current, 1, message, 'resumed', true) },
-    }, { sessionId: id, observe })
-    const session: Session = test.ctx.sessions.prepare(id, {
-      seed: [{ type: 'turn/start', seq: SessionSeq(0), time: 1, data: Object.assign({ turn: 0 }, { extra: undefined }) }],
-      eventState: 'detached', inheritedEventCount: SessionLogOffset(0),
-      meta: { version: SESSION_FORMAT_VERSION, id, createdAt: 0, isSeeded: false, cwd: process.cwd() },
-    })
-    test.ctx.sessions.enter(session)
-    test.ctx.sessions.announce(session)
-    expect(await test.run()).toMatchObject({ code: 0, out: 'resumed\n' })
-    expect(observe).toHaveBeenCalledTimes(2)
-    await test.ctx.fiber.dispose()
-  })
-
-  it('checks a selection committed by a permission hook immediately before followup', async () => {
-    const afterPrompt = vi.fn()
-    const test = await bench({ afterPrompt }, {
-      sessionId: 'session-exact', permissionMode: 'workspace-write',
-      observe: async () => ({ header: { cwd: process.cwd() }, events: [], [Symbol.dispose]() {} }),
-    })
-    test.ctx.sessions.create(brandString<SessionId>('session-exact'), { meta: { cwd: process.cwd() } })
-    test.ctx.provide('permissionPresets', { resolve() {}, set(session: Session) { selectPreset(session, 'late') } } as never)
-    const result = await test.run()
-    expect(result.code).toBe(1)
-    expect(result.err).toContain('runs under agent preset "late"')
-    expect(afterPrompt).not.toHaveBeenCalled()
     await test.ctx.fiber.dispose()
   })
 
@@ -1233,7 +1195,8 @@ describe('headless runner', () => {
       observe: () => Promise.resolve({ header, events: [], [Symbol.dispose]() {} }),
     })
     try {
-      const session = test.ctx.sessions.create(brandString<SessionId>('session-exact'), {
+      const session = await createLiveSession(test.ctx, {
+        id: brandString<SessionId>('session-exact'),
         seed: [], inheritedEventCount: SessionLogOffset(0), meta: { ...header, isSeeded: true },
       })
       expect(await test.run()).toMatchObject({ code: 0, out: 'fork resumed\n', err: '' })

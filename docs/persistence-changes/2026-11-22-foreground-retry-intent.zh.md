@@ -28,19 +28,19 @@ baseline: false
 changes:
   - root: "event:agent/inbox/spliced"
     previous: "2026-10-03-rich-inline-format-attribution"
-    after: "013f3af87522b312422fbdf18f6bd9a11ba7304b98996bc02abfa31020f8d63a"
+    after: "3e958051a23c2dd44623379c48a48ac7e9dca593f7ed53c6df5d4e46a86a29a1"
     decision: same-version
   - root: "event:developer/message"
     previous: "2026-10-03-rich-inline-format-attribution"
-    after: "29e9072d17d6ea3849007d4024b37cb79e51a7b8db3a6cff353dcaa8c96a3038"
+    after: "b3d91bf5ddbf7243c363b416d777f693e33af61ca826dcb92f5aaf1a15f676b5"
     decision: same-version
   - root: "event:session/title-llm-request"
     previous: "2026-10-03-rich-inline-format-attribution"
-    after: "f9a61564f513cc2b73a4f7adaa41ca002de217365a31f546a94232e5bc434e43"
+    after: "8aa467e28251f14ed45bdae805bc91a1e1ecd81c832c976f793101f34b2dd85c"
     decision: same-version
   - root: "event:user/message"
     previous: "2026-10-03-rich-inline-format-attribution"
-    after: "5dfa01cc138778c39070ec379fc03185d9e92ea956183b8962e5e567a81cfde4"
+    after: "b22269ee5e7ff30c9499408571080129d522bde15e3b22a87dd038e50be9f4b9"
     decision: same-version
 ```
 

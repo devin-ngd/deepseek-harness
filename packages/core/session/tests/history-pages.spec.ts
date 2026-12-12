@@ -1,12 +1,21 @@
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { getEventListeners } from 'node:events'
-import SessionStore, { SESSION_FORMAT_VERSION, Session, SessionHistoryCopyError, SessionId, SessionLogOffset, SessionSeq } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import { createUnpublishedSession, createLiveSession, replaySessionFixture, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { SESSION_FORMAT_VERSION, SessionHistoryCopyError, SessionId, SessionLogOffset, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
+
+async function memoryContext(): Promise<Context> {
+  const ctx = new Context()
+  onTestFinished(() => ctx.fiber.dispose())
+  await ctx.plugin(MemorySessionDataService)
+  return ctx
+}
 
 describe('Session asynchronous history pages', () => {
   it('bounds pages when the caller only specifies a history cut', async () => {
-    const session = Session.create(SessionId('default-history-page'))
+    const session = await createUnpublishedSession(await memoryContext(), { id: SessionId('default-history-page') })
     for (let turn = 0; turn < 130; turn++) session.append('turn/start', { turn })
     const lengths: number[] = []
     for await (const page of session.readHistoryPages({ toSeqExclusive: SessionLogOffset(129) })) lengths.push(page.length)
@@ -14,12 +23,11 @@ describe('Session asynchronous history pages', () => {
   })
 
   it.each(['detached', 'live'] as const)('keeps the %s Session cut captured when reading starts', async (mode) => {
-    const ctx = new Context()
+    const ctx = await memoryContext()
     await ctx.plugin(SessionStore)
-    onTestFinished(() => ctx.fiber.dispose())
     const session = mode === 'live'
-      ? ctx.sessions.create(SessionId('history-live'))
-      : Session.create(SessionId('history-detached'))
+      ? await createLiveSession(ctx, { id: SessionId('history-live') })
+      : await createUnpublishedSession(ctx, { id: SessionId('history-detached') })
     const initial = Array.from({ length: 5 }, (_, turn) => session.append('turn/start', { turn }))
     const snapshot = vi.spyOn(session, 'snapshotEvents')
     const eventAt = vi.spyOn(session, 'eventAt')
@@ -47,7 +55,7 @@ describe('Session asynchronous history pages', () => {
   })
 
   it('yields to the event loop between bounded pages', async () => {
-    const session = Session.create(SessionId('history-yield'))
+    const session = await createUnpublishedSession(await memoryContext(), { id: SessionId('history-yield') })
     for (let turn = 0; turn < 3; turn++) session.append('turn/start', { turn })
     const iterator = session.readHistoryPages({ pageSize: 1 })[Symbol.asyncIterator]()
     expect((await iterator.next()).value).toHaveLength(1)
@@ -59,7 +67,7 @@ describe('Session asynchronous history pages', () => {
   })
 
   it('returns the requested half-open range and rejects invalid bounds', async () => {
-    const session = Session.create(SessionId('history-range'))
+    const session = await createUnpublishedSession(await memoryContext(), { id: SessionId('history-range') })
     const events = Array.from({ length: 5 }, (_, turn) => session.append('turn/start', { turn }))
     const actual = []
     for await (const page of session.readHistoryPages({ pageSize: 2, fromSeq: SessionLogOffset(1), toSeqExclusive: SessionLogOffset(4) })) {
@@ -81,7 +89,7 @@ describe('Session asynchronous history pages', () => {
   })
 
   it('stops between pages with the original abort reason', async () => {
-    const session = Session.create(SessionId('history-cancel'))
+    const session = await createUnpublishedSession(await memoryContext(), { id: SessionId('history-cancel') })
     session.append('turn/start', { turn: 0 })
     session.append('turn/start', { turn: 1 })
     const controller = new AbortController()
@@ -100,9 +108,10 @@ describe('Session asynchronous history pages', () => {
     const data = { turn: 1 }
     Object.defineProperty(data, '__proto__', { value: { marker: 'kept' }, enumerable: true })
     const source: SessionEvent<'turn/start'> = { type: 'turn/start', seq: SessionSeq(0), time: 1, data }
-    const session = Session.fromRestore(id, [source], {
-      id, version: SESSION_FORMAT_VERSION, createdAt: 0, isSeeded: false,
-    }, SessionLogOffset(0), 'detached')
+    const session = replaySessionFixture(await memoryContext(), {
+      id, events: [source], header: { id, version: SESSION_FORMAT_VERSION, createdAt: 0, isSeeded: false },
+      inheritedEventCount: SessionLogOffset(0), eventState: 'detached',
+    })
     let event: SessionEvent | undefined
     for await (const page of session.readHistoryPages({ pageSize: 1 })) {
       event = page[0]
@@ -127,9 +136,10 @@ describe('Session asynchronous history pages', () => {
       data: { turn: 1, extension: () => 42 },
     } satisfies SessionEvent<'turn/start'> & { data: { extension: () => number } }
     const selected = { ...source, seq: SessionSeq(1), data: { turn: 2 } }
-    const session = Session.fromRestore(id, [source, selected], {
-      id, version: SESSION_FORMAT_VERSION, createdAt: 0, isSeeded: false,
-    }, SessionLogOffset(0), 'detached')
+    const session = replaySessionFixture(await memoryContext(), {
+      id, events: [source, selected], header: { id, version: SESSION_FORMAT_VERSION, createdAt: 0, isSeeded: false },
+      inheritedEventCount: SessionLogOffset(0), eventState: 'detached',
+    })
     const pages = session.readHistoryValues({}, event => event.type === 'turn/start' && event.data.turn === 2 ? event.data : null)
     session.append('turn/start', { turn: 2 })
     const result = []
@@ -156,9 +166,10 @@ describe('Session asynchronous history pages', () => {
     const source: SessionEvent<'turn/start'> = {
       type: 'turn/start', seq: SessionSeq(0), time: 1, data: Object.assign({ turn: 1 }, { invalid: undefined }),
     }
-    const session = Session.fromRestore(id, [source], {
-      id, version: SESSION_FORMAT_VERSION, createdAt: 0, isSeeded: false,
-    }, SessionLogOffset(0), 'detached')
+    const session = replaySessionFixture(await memoryContext(), {
+      id, events: [source], header: { id, version: SESSION_FORMAT_VERSION, createdAt: 0, isSeeded: false },
+      inheritedEventCount: SessionLogOffset(0), eventState: 'detached',
+    })
     const iterator = session.readHistoryPages({ pageSize: 1 })[Symbol.asyncIterator]()
     await expect(iterator.next()).rejects.toBeInstanceOf(SessionHistoryCopyError)
   })

@@ -1,5 +1,5 @@
 /** Private injection seat; components receive values and callbacks, never Cordis context. */
-import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { MessageId } from '@deepseek-ai/dsh-llm/types'
 import type { RichBlockId, RichActionId } from '../shared/types.ts'
 import type { BlockView } from './controller.ts'

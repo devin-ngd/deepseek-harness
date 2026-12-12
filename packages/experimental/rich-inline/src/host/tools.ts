@@ -2,6 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm/types'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
@@ -58,7 +59,8 @@ function parsedValues(value: JsonValue | undefined, maxBytes: number): RichValue
  * @returns nothing; registrations unwind with the plugin fiber.
  */
 export function installRichTools(ctx: Context, owner: RichToolOwner, maxValueBytes: number): void {
-  ctx.effect(() => ctx.tools.register(defineTool({
+  const tools = new AgentToolRegistry()
+  ctx.effect(() => tools.register(defineTool({
     name: 'rich_inline_read',
     description: 'Read one field of an immutable Rich block snapshot in this session. Returns a text fragment and nextOffset, or null at the end.',
     parameters: {
@@ -77,8 +79,8 @@ export function installRichTools(ctx: Context, owner: RichToolOwner, maxValueByt
       if (exec.agent === undefined) throw new Error('Rich source reading requires an owning Agent')
       return owner.readSource(exec.agent.id, args)
     },
-  }), { when: ({ agent }) => owner.canRead(agent) }), 'rich-inline.read-tool')
-  ctx.effect(() => ctx.tools.register(defineTool({
+  })), 'rich-inline.read-tool')
+  ctx.effect(() => tools.register(defineTool({
     name: 'rich_inline_publish',
     description: 'Replace the HTML, CSS, and JavaScript of an existing Rich block, including repairs requested by Render feedback. Returns the block ID and revisions. For a new block, emit a rich-html fenced result.',
     parameters: {
@@ -102,8 +104,8 @@ export function installRichTools(ctx: Context, owner: RichToolOwner, maxValueByt
       return owner.publish(exec.agent.id, { ...args, blockId: args.blockId,
         values: args.values === undefined ? undefined : parsedValues(args.values, maxValueBytes) })
     },
-  }), { when: ({ agent }) => owner.canAuthor(agent) }), 'rich-inline.publish-tool')
-  ctx.effect(() => ctx.tools.register(defineTool({
+  })), 'rich-inline.publish-tool')
+  ctx.effect(() => tools.register(defineTool({
     name: 'rich_inline_update',
     description: 'Replace the confirmed values and fallback text of an existing Rich block. Keeps the code and unsent inputs. Returns the new data revision.',
     parameters: {
@@ -125,8 +127,8 @@ export function installRichTools(ctx: Context, owner: RichToolOwner, maxValueByt
       if (exec.agent === undefined) throw new Error('Rich state update requires an owning Agent')
       return owner.updateData(exec.agent.id, { ...args, values: parsedValues(args.values, maxValueBytes) })
     },
-  }), { when: ({ agent }) => owner.canAuthor(agent) }), 'rich-inline.update-tool')
-  ctx.effect(() => ctx.tools.register(defineTool({
+  })), 'rich-inline.update-tool')
+  ctx.effect(() => tools.register(defineTool({
     name: 'rich_inline_complete',
     description: 'Settle a submitted Rich action once its outcome is known. Returns the settlement and structured values for the block.',
     parameters: {
@@ -148,8 +150,8 @@ export function installRichTools(ctx: Context, owner: RichToolOwner, maxValueByt
       await owner.prepareCompletion(exec.agent.id, args.actionId as RichActionId, exec.callId)
       return { actionId: args.actionId, state: args.state, values }
     },
-  }), { when: ({ agent }) => owner.canAuthor(agent) }), 'rich-inline.complete-tool')
-  ctx.effect(() => ctx.tools.register(defineTool({
+  })), 'rich-inline.complete-tool')
+  ctx.effect(() => tools.register(defineTool({
     name: 'rich_inline_progress',
     description: 'Report intermediate progress for a submitted Rich action that is still in progress.',
     parameters: {
@@ -172,5 +174,19 @@ export function installRichTools(ctx: Context, owner: RichToolOwner, maxValueByt
       await owner.prepareCompletion(exec.agent.id, args.actionId as RichActionId, exec.callId)
       return args
     },
-  }), { when: ({ agent }) => owner.canAuthor(agent) }), 'rich-inline.progress-tool')
+  })), 'rich-inline.progress-tool')
+  ctx.tools.include(tools)
+  const refresh = (agent: Agent): void => {
+    const author = owner.canAuthor(agent)
+    tools.set(agent, tools.getAll().filter(tool => tool.name === 'rich_inline_read' ? owner.canRead(agent) : author)
+      .map(tool => tool.name))
+  }
+  ctx.on('agent/created', ({ agent }) => { refresh(agent) })
+  ctx.on('agent/inbox/claimed', ({ agent }) => { refresh(agent) })
+  ctx.on('session/event', (session, event) => {
+    if (event.type !== 'agent-preset/selected' && event.type !== 'step/end') return
+    const agent = ctx.agents.get(session.id)
+    if (agent !== undefined && agent.session === session) refresh(agent)
+  })
+  for (const agent of ctx.agents.list()) refresh(agent)
 }

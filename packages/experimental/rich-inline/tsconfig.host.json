@@ -14,7 +14,7 @@
     { "path": "../../preset/agent-preset-registry" },
     { "path": "../../session-query/session-query" },
     { "path": "../../session/session-projection" },
-    { "path": "../../core/tool-executor-ptc" },
+    { "path": "../../core/tool-registry-ptc" },
     {
       "path": "../../../vendor/cordis"
     },

@@ -5,10 +5,11 @@ import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
-import { Session, SessionLogOffset, SessionSeq, type SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionId } from '@deepseek-ai/dsh-session'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import SubagentRuntime from '@deepseek-ai/dsh-subagent'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import type { StreamChunk } from '@deepseek-ai/dsh-llm'
@@ -29,7 +30,7 @@ async function setup(script: Script) {
   const ctx = new Context()
   await mountAgentLoopTestDependencies(ctx)
   await mountLocalActivations(ctx)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop, {})
   await mountWorkingDirectoryFixture(ctx)
   await ctx.plugin(SubagentRuntime)
   await ctx.plugin(fork, { providerName: 'fork' })
@@ -61,8 +62,6 @@ describe('dsh-subagent-fork-in-process', () => {
   })
 
   it('forks an UNSEEDED (fresh) child when the parent has no completed turn', async () => {
-    // The parent has never completed a turn → empty prefix → the provider omits
-    // the seed → the child runs fresh. Exercises the `seed.length > 0` false arm.
     const { ctx, parent } = await setup([textResponse('fresh child')])
     const run = await start(ctx, 'fork', { prompt: [{ type: 'text', text: 'child q' }], parent })
     const result = await run.result
@@ -194,6 +193,7 @@ describe('dsh-subagent-fork-in-process', () => {
 
   it('unregisters the provider when its fiber is disposed (HMR safety)', async () => {
     const ctx = new Context()
+    await ctx.plugin(PersistedSessionDataService)
     await ctx.plugin(SessionProjectionRegistry)
 
     await mountWorkingDirectoryFixture(ctx)
@@ -205,107 +205,19 @@ describe('dsh-subagent-fork-in-process', () => {
     expect(ctx.subagents.getProvider('fork')).toBeUndefined()
   })
 
-  it('contributes the completed-turn prefix as a continuable child\'s seed', async () => {
+  it('keeps an idle parent\'s events after its last turn out of the seed', async () => {
     const { ctx, parent } = await setup([textResponse('parent turn'), textResponse('child answer')])
-    const provider = ctx.subagents.getProvider('fork')!
-    const signal = new AbortController().signal
-
-    // Before any completed parent turn there is nothing to inherit, so the
-    // child starts fresh rather than carrying an empty seed.
-    const fresh = await provider.prepareContinuable!({
-      cwd: process.cwd(),
-      sessionId: brandString<SessionId>('continuable-fresh'),
-      parent,
-      signal,
-    })
-    expect(fresh.seed).toBeUndefined()
-
-    // Complete one parent turn, then the prefix is captured once at creation.
     parent.followup(createUserMessage({ content: [{ type: 'text', text: 'hello' }], source: { kind: 'user' } }))
     await parent.whenIdle()
-    const seeded = await provider.prepareContinuable!({
-      cwd: process.cwd(),
-      sessionId: brandString<SessionId>('continuable-seeded'),
-      parent,
-      signal,
-    })
-    expect(seeded.seed).toBeDefined()
-    const lastSeeded = seeded.seed!.at(-1)
-    // The seed ends at a completed turn, so it replays as a valid child log.
-    expect(lastSeeded?.type).toBe('turn/end')
-    expect(seeded.seed!.map(event => event.seq)).toEqual(seeded.seed!.map((_event, index) => index))
-  })
-
-  it('captures the completed-turn prefix before the preparation promise settles', async () => {
-    const { ctx, parent } = await setup([textResponse('parent turn')])
-    parent.followup(createUserMessage({ content: [{ type: 'text', text: 'hello' }], source: { kind: 'user' } }))
-    await parent.whenIdle()
-    const initial = parent.session.snapshotEvents()
-    const lastEnd = initial.findLast(event => event.type === 'turn/end')!
-    const provider = ctx.subagents.getProvider('fork')!
-    const preparing = provider.prepareContinuable!({
-      cwd: process.cwd(), sessionId: brandString<SessionId>('fork-cut'), parent, signal: new AbortController().signal,
-    })
-    parent.session.append('turn/end', { turn: 99, reason: { kind: 'completed' } })
-    expect((await preparing).seed).toEqual(initial.slice(0, lastEnd.seq + 1))
-
-    const controller = new AbortController()
-    const canceled = provider.prepareContinuable!({
-      cwd: process.cwd(), sessionId: brandString<SessionId>('canceled-fork'), parent, signal: controller.signal,
-    })
-    const reason = new Error('cancel prefix copy')
-    controller.abort(reason)
-    await expect(canceled).rejects.toBe(reason)
-  })
-
-  it('does not inspect a restored non-JSON suffix after the last completed turn', async () => {
-    const { ctx, parent } = await setup([])
-    const restored = Session.fromRestore(parent.id, [
-      { type: 'turn/start', seq: SessionSeq(0), time: 0, data: { turn: 1 } },
-      { type: 'turn/end', seq: SessionSeq(1), time: 1, data: { turn: 1, reason: { kind: 'completed' } } },
-      { type: 'turn/start', seq: SessionSeq(2), time: 2, data: { turn: Number.NaN } },
-    ], parent.session.header, SessionLogOffset(0), 'detached')
-    const property = Object.getOwnPropertyDescriptor(parent, 'session')!
-    Object.defineProperty(parent, 'session', { ...property, value: restored })
+    const lastTurnEnd = parent.session.snapshotEvents().findLast(event => event.type === 'turn/end')!
+    parent.session.append('permission/preset', { preset: 'auto' })
+    const run = await start(ctx, 'fork', { prompt: [{ type: 'text', text: 'child q' }], parent })
     try {
-      const provider = ctx.subagents.getProvider('fork')!
-      const result = await provider.prepareContinuable!({
-        cwd: process.cwd(), sessionId: brandString<SessionId>('fork-restored-suffix'), parent, signal: new AbortController().signal,
-      })
-      expect(result.seed?.map(event => event.seq)).toEqual([0, 1])
-      const pages = restored.readHistoryPages({ pageSize: 1 })
-      await expect((async () => { for await (const _page of pages) { /* consume */ } })())
-        .rejects.toThrow('not losslessly JSON-serializable')
+      await run.result
+      expect(run.localAgent.session.inheritedEventCount).toBe(lastTurnEnd.seq + 1)
     } finally {
-      Object.defineProperty(parent, 'session', property)
+      await run.dispose()
     }
-  })
-
-  it.each([
-    ['cloneable non-JSON value', { extra: Number.NaN }, 0],
-    ['key omitted by structuredClone', { [Symbol('extra')]: true }, 1],
-    ['value rejected by structuredClone', { extra: () => true }, 0],
-  ] as const)('rejects a completed prefix containing a %s', async (_name, extra, badSeq) => {
-    const { ctx, parent } = await setup([textResponse('retry')])
-    const restored = Session.fromRestore(parent.id, [
-      { type: 'turn/start', seq: SessionSeq(0), time: 0, data: { turn: 1, ...badSeq === 0 ? extra : {} } },
-      { type: 'turn/end', seq: SessionSeq(1), time: 1, data: { turn: 1, reason: { kind: 'completed' }, ...badSeq === 1 ? extra : {} } },
-    ], parent.session.header, SessionLogOffset(0), 'detached')
-    // The child factory validates even a prefix already detached by the restore owner.
-    const prefix = restored.snapshotEvents(SessionLogOffset(0), SessionLogOffset(2))
-    expect(() => Session.create(parent.id, prefix)).toThrow(`seed event at index ${badSeq} is not losslessly JSON-serializable`)
-    const property = Object.getOwnPropertyDescriptor(parent, 'session')!
-    Object.defineProperty(parent, 'session', { ...property, value: restored })
-    try {
-      await expect(start(ctx, 'fork', { parent, prompt: [{ type: 'text', text: 'child' }] }))
-        .rejects.toMatchObject({ name: 'SessionHistoryCopyError', seq: badSeq })
-      expect(ctx.agents.list()).toEqual([parent])
-    } finally {
-      Object.defineProperty(parent, 'session', property)
-    }
-    const retried = await start(ctx, 'fork', { parent, prompt: [{ type: 'text', text: 'retry' }] })
-    expect((await retried.result).stopReason).toBe('completed')
-    await retried.dispose()
   })
 
   it('has the namespace-plugin export shape (no stray default)', () => {

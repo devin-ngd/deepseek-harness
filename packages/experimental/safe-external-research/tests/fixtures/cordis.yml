@@ -1,5 +1,6 @@
 - name: cordis:llm
 - name: cordis:session
+- name: cordis:data
 - name: cordis:projection
 - name: cordis:prompt
 - name: cordis:tools
@@ -9,8 +10,6 @@
   config:
     root: __ROOT__
 - name: cordis:loop
-  config:
-    agents: []
 - name: cordis:research
   config:
     skillDirectory: __SKILL__

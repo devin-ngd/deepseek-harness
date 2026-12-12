@@ -4,7 +4,7 @@
   "include": ["src/client/**/*.ts", "src/client/**/*.tsx", "src/shared/**/*.ts", "src/css-modules.d.ts"],
   "references": [
     { "path": "../../client/config" },
-    { "path": "../../client/ui-user-questions" },
+    { "path": "../../client/ui-user-questions/tsconfig.client.json" },
     { "path": "../../interaction/user-questions" },
     { "path": "../../../vendor/cordis" }, { "path": "../../../vendor/schemastery" },
     { "path": "../../api/remotes/tsconfig.client.json" }, { "path": "../../api/session-controller/tsconfig.client.json" },

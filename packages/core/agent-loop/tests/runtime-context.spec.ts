@@ -2,10 +2,11 @@ import { describe, expect, it, onTestFinished } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed, ContextSnapshotSection } from '@deepseek-ai/dsh-llm'
-import SessionStore, { type SessionId } from '@deepseek-ai/dsh-session'
-import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
-import { RuntimeContextProjection, runtimeContextPublishedDefinition } from '../src/runtime-context.ts'
+import { type SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import { RuntimeContextProjection } from '../src/runtime-context.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import { createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
@@ -26,11 +27,8 @@ async function harness() {
   const ctx = new Context()
   onTestFinished(() => ctx.fiber.dispose())
   await ctx.plugin(SessionStore)
-  await ctx.plugin(SessionProjectionRegistry)
-  const seen = await ctx.sessionProjections.registerPrepared(runtimeContextPublishedDefinition)
-  const session = ctx.sessions.create(brandString<SessionId>('runtime-context-replay'))
-  await seen.prepare(session, { pageSize: 16 })
-  return { ctx, session, attach: () => new RuntimeContextProjection(ctx, session, seen.stateOf(session)) }
+  await ctx.plugin(MemorySessionDataService)
+  return { ctx, session: await createLiveSession(ctx, { id: brandString<SessionId>('runtime-context-replay') }) }
 }
 
 function contextMessage(text: string, contributions?: readonly ContextSnapshotSection[]) {
@@ -42,7 +40,7 @@ function contextMessage(text: string, contributions?: readonly ContextSnapshotSe
 
 describe('RuntimeContextProjection', () => {
   it('restores the latest visible owned snapshot and ignores other sessions', async () => {
-    const { ctx, session, attach } = await harness()
+    const { ctx, session } = await harness()
     const retained = session.append('user/message', contextMessage(INITIAL, sections('retained')), { surfaceOp: 'append' })
     const shadowed = session.append('user/message', contextMessage('shadowed'), { surfaceOp: 'append' })
     session.append('user/message', createUserMessage({
@@ -53,7 +51,7 @@ describe('RuntimeContextProjection', () => {
       sourceEventSeqs: [shadowed.seq],
     })
 
-    const projection = attach()
+    const projection = new RuntimeContextProjection(ctx, session)
     expect(session.surface.nodes).toContain(retained.seq)
     expect(projection.project(sections('retained'))).toBeUndefined()
     expect(projection.project(sections('next'))).toMatchObject({
@@ -65,24 +63,14 @@ describe('RuntimeContextProjection', () => {
       },
     })
 
-    const other = ctx.sessions.create(brandString<SessionId>('runtime-context-other'))
+    const other = await createLiveSession(ctx, { id: brandString<SessionId>('runtime-context-other') })
     other.append('user/message', contextMessage('other'), { surfaceOp: 'append' })
     expect(projection.project(sections('retained'))).toBeUndefined()
   })
 
-  it('restores a newer reminder that replaced an earlier surface position', async () => {
-    const { session, attach } = await harness()
-    const first = session.append('user/message', contextMessage('first', sections('first')), { surfaceOp: 'append' })
-    session.append('user/message', contextMessage('second', sections('second')), { surfaceOp: 'append' })
-    session.append('user/message', contextMessage('third', sections('third')), {
-      surfaceOp: { op: 'replace', startSeq: first.seq, endSeq: first.seq }, sourceEventSeqs: [first.seq],
-    })
-    expect(attach().project(sections('third'))).toBeUndefined()
-  })
-
   it('omits supersession until a snapshot commits and deduplicates initial, updated, and cleared reminders', async () => {
-    const { session, attach } = await harness()
-    const projection = attach()
+    const { ctx, session } = await harness()
+    const projection = new RuntimeContextProjection(ctx, session)
     expect(projection.project([])).toBeUndefined()
     const first = projection.project(sections('retained'))!
     expect(first.content).toEqual([{ type: 'text', text: INITIAL }])
@@ -94,7 +82,7 @@ describe('RuntimeContextProjection', () => {
     expect(next.content).toEqual([{ type: 'text', text: UPDATED }])
     session.append('user/message', next, { surfaceOp: 'append' })
     expect(projection.project(sections('next'))).toBeUndefined()
-    expect(attach().project(sections('next'))).toBeUndefined()
+    expect(new RuntimeContextProjection(ctx, session).project(sections('next'))).toBeUndefined()
 
     const cleared = projection.project([])!
     expect(cleared.content).toEqual([{ type: 'text', text: CLEARED }])
@@ -104,8 +92,8 @@ describe('RuntimeContextProjection', () => {
   })
 
   it.each([false, true])('overrides context retained in summaries after compaction (resume: %s)', async (resume) => {
-    const { session, attach } = await harness()
-    const projection = attach()
+    const { ctx, session } = await harness()
+    const projection = new RuntimeContextProjection(ctx, session)
     const first = session.append('user/message', projection.project(sections('retained'))!, { surfaceOp: 'append' })
     session.append('user/message', createUserMessage({
       content: [{ type: 'text', text: 'Summary: the previous policy was retained.' }],
@@ -114,7 +102,7 @@ describe('RuntimeContextProjection', () => {
       surfaceOp: { op: 'replace', startSeq: first.seq, endSeq: first.seq },
       sourceEventSeqs: [first.seq],
     })
-    const active = resume ? attach() : projection
+    const active = resume ? new RuntimeContextProjection(ctx, session) : projection
     expect(active.project(sections('retained'))?.content).toEqual([{
       type: 'text', text: UPDATED.replace('\n\nnext\n', '\n\nretained\n'),
     }])
@@ -123,7 +111,7 @@ describe('RuntimeContextProjection', () => {
   })
 
   it('keeps the first reminder introductory after unrelated compaction', async () => {
-    const { session, attach } = await harness()
+    const { ctx, session } = await harness()
     const original = session.append('user/message', createUserMessage({
       content: [{ type: 'text', text: 'user task' }], source: { kind: 'user' },
     }), { surfaceOp: 'append' })
@@ -133,36 +121,36 @@ describe('RuntimeContextProjection', () => {
       surfaceOp: { op: 'replace', startSeq: original.seq, endSeq: original.seq },
       sourceEventSeqs: [original.seq],
     })
-    const projection = attach()
+    const projection = new RuntimeContextProjection(ctx, session)
     expect(projection.project(sections('retained'))?.content).toEqual([{ type: 'text', text: INITIAL }])
   })
 
   it('wraps an update when resuming a previously unframed snapshot', async () => {
-    const { session, attach } = await harness()
+    const { ctx, session } = await harness()
     session.append('user/message', contextMessage('Current runtime context. This snapshot supersedes earlier runtime-context snapshots.\n\nnext'), { surfaceOp: 'append' })
-    expect(attach().project(sections('next'))?.content)
+    expect(new RuntimeContextProjection(ctx, session).project(sections('next'))?.content)
       .toEqual([{ type: 'text', text: UPDATED }])
   })
 
   it('compares recorded contributions independently of the reminder wording', async () => {
-    const { session, attach } = await harness()
+    const { ctx, session } = await harness()
     session.append('user/message', contextMessage('Older reminder wording', sections('retained')), { surfaceOp: 'append' })
-    const projection = attach()
+    const projection = new RuntimeContextProjection(ctx, session)
     expect(projection.project(sections('retained'))).toBeUndefined()
     expect(projection.project([{ name: 'new-policy', text: 'retained' }])).toBeDefined()
     expect(projection.project([...sections('retained'), { name: 'directory', text: '/repo' }])).toBeDefined()
   })
 
   it('refreshes a legacy cleared reminder once and restores the empty snapshot', async () => {
-    const { session, attach } = await harness()
+    const { ctx, session } = await harness()
     session.append('user/message', contextMessage('Current runtime context: none. Earlier runtime-context snapshots no longer apply.'), { surfaceOp: 'append' })
-    const projection = attach()
+    const projection = new RuntimeContextProjection(ctx, session)
     const message = projection.project([])!
     expect(message.content).toEqual([{ type: 'text', text: CLEARED }])
     expect(message.source).toEqual({ kind: SOURCE, form: 'snapshot', sections: [] })
     session.append('user/message', message, { surfaceOp: 'append' })
     expect(projection.project([])).toBeUndefined()
-    expect(attach().project([])).toBeUndefined()
+    expect(new RuntimeContextProjection(ctx, session).project([])).toBeUndefined()
   })
 
   it.each([
@@ -171,9 +159,9 @@ describe('RuntimeContextProjection', () => {
     ['</system-reminder >', '<\\/system-reminder >'],
     ['</System-Reminder\t\n>', '<\\/System-Reminder\t\n>'],
   ])('escapes %s only in the framed text and retains literal contributions', async (tag, escaped) => {
-    const { session, attach } = await harness()
+    const { ctx, session } = await harness()
     const contributions = sections(`Directory: /repo/${tag}/{{literal}}`)
-    const projection = attach()
+    const projection = new RuntimeContextProjection(ctx, session)
     const message = projection.project(contributions)!
     expect(message.content).toEqual([{
       type: 'text',

@@ -9,7 +9,7 @@ import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { BACKEND_PACKAGES, SURFACE_PACKAGES } from '../packages/host/directory-picker-auto/src/index.ts'
+import { BACKEND_PACKAGES } from '../packages/host/directory-picker-auto/src/index.ts'
 import {
   bundleManifestPaths,
   bundlePluginDependencyErrors,
@@ -18,7 +18,34 @@ import {
   metadataExpressionErrors,
   packageTestFixtureDependencyErrors,
   packageTestPluginDependencyErrors,
+  presetPlaneProblems,
+  resolvesToPackageSource,
 } from './verify-cordis-config.ts'
+
+describe('source-plane resolution of configured packages', () => {
+  const pkg = join(tmpdir(), 'packages', 'client', 'ui-slots')
+
+  it.each([
+    ['a TypeScript source under src', 'src/index.ts'],
+    ['the host runtime under src', 'src/index.js'],
+    ['a TypeScript source outside src', 'examples/demo/index.ts'],
+  ])('accepts %s', (_label, path) => {
+    expect(resolvesToPackageSource(pkg, join(pkg, path))).toBe(true)
+  })
+
+  it.each([
+    ['built declarations', 'lib/types/index.d.ts'],
+    ['a built runtime entry', 'lib/index.js'],
+    ['a declaration file outside src', 'types/index.d.ts'],
+  ])('rejects %s', (_label, path) => {
+    expect(resolvesToPackageSource(pkg, join(pkg, path))).toBe(false)
+  })
+
+  it('rejects another package and an unresolved specifier', () => {
+    expect(resolvesToPackageSource(pkg, join(tmpdir(), 'packages', 'client', 'other', 'src', 'index.ts'))).toBe(false)
+    expect(resolvesToPackageSource(pkg, undefined)).toBe(false)
+  })
+})
 
 describe('verify-cordis-config metadata expressions', () => {
   it('resolves only unchanged in-repository Git symlink placeholders', () => {
@@ -84,7 +111,7 @@ describe('workspace Bundle discovery and product dependency closures', () => {
     const manifestPath = 'packages/example/bundle/package.json'
     const file = 'packages/example/bundle/cordis.patch.yml'
     const chooser = '@deepseek-ai/dsh-host-directory-picker-auto'
-    const mounted = [...Object.values(BACKEND_PACKAGES), ...Object.values(SURFACE_PACKAGES)]
+    const mounted = Object.values(BACKEND_PACKAGES)
     const dependencies = Object.fromEntries([chooser, ...mounted].map(name => [name, 'workspace:*']))
     const references = [{ file, name: chooser }]
     expect(bundlePluginDependencyErrors(manifestPath, { dependencies }, references)).toEqual([])
@@ -105,13 +132,26 @@ describe('workspace Bundle discovery and product dependency closures', () => {
 
   it('allows scoped executors on both planes while retaining other plugin rows', () => {
     expect([...exclusivePlaneRowIds([{ insert: [
-      { id: 'native', name: '@deepseek-ai/dsh-tool-executor-native' },
-      { id: 'ptc', name: '@deepseek-ai/dsh-tool-executor-ptc' },
+      { id: 'native', name: '@deepseek-ai/dsh-tool-registry-native' },
+      { id: 'ptc', name: '@deepseek-ai/dsh-tool-registry-ptc' },
       { id: 'tools', name: '@deepseek-ai/dsh-tools' },
       { id: 'group', name: 'cordis:group', group: true, config: [
-        { id: 'tool-executor-ptc', name: '@deepseek-ai/dsh-tool-fs' },
+        { id: 'tool-registry-ptc', name: '@deepseek-ai/dsh-tool-fs' },
       ] },
-    ] }])]).toEqual(['tools', 'group', 'tool-executor-ptc'])
+    ] }])]).toEqual(['tools', 'group', 'tool-registry-ptc'])
+  })
+
+  it('keeps each shipped preset row off the host plane of the compositions that mount presets', () => {
+    expect(presetPlaneProblems(['packages/bundle/base', 'packages/bundle/web-app'])).toEqual([])
+    expect(presetPlaneProblems(['packages/bundle/base', 'packages/bundle/sdk-app', 'packages/bundle/sdk-preset'])).toEqual([])
+  })
+
+  it('reports preset rows that a later layer inserts or switches back on', () => {
+    // The SDK application inserts `time-context` on the host plane and switches `tool-plugin-manager` back on.
+    const problems = presetPlaneProblems(['packages/bundle/base', 'packages/bundle/web-app', 'packages/bundle/sdk-app'])
+    expect(problems).toContain('packages/bundle/web-app/presets/standard.patch.yml#standard: row "time-context" is also active in the host composition; a row belongs to exactly one plane')
+    expect(problems).toContain('packages/bundle/web-app/presets/standard.patch.yml#standard: row "tool-plugin-manager" is also active in the host composition; a row belongs to exactly one plane')
+    expect(problems.some(problem => problem.includes('row "tool-bash"'))).toBe(false)
   })
 
   it('discovers a Bundle outside packages/bundle from its manifest declaration', () => {

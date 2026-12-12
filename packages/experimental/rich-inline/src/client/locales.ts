@@ -78,6 +78,6 @@ export const en: Record<RichLocaleKey, string> = {
   themeSaved: 'Theme changed', themeFailed: 'Could not change theme',
 }
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap { /** Trusted inline guest controls. */ richInline: RichLocaleKey }
 }

@@ -1,15 +1,25 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
 import type { SessionFormatEvent } from '@deepseek-ai/dsh-session-format'
 import { createSessionFormatCatalogWithChildren, historicalSessionFormatCatalog, sessionFormatCatalog } from '../src/index.ts'
 import { currentSessionMessageProjections, registerCurrentSessionMessageProjection } from '../src/message-projections.ts'
 import { imageOffloadProjection } from '@deepseek-ai/dsh-compaction-image-offload/projection'
-import type { SessionMessageProjection } from '@deepseek-ai/dsh-session/surface'
+import type { SessionMessageProjection } from '@deepseek-ai/dsh-session'
 import type { Message } from '@deepseek-ai/dsh-llm'
 import { MESSAGE_PROJECTION_EVENT_TYPES } from '@deepseek-ai/dsh-session/src/known-event-types.ts'
 import { validateInstalledCurrentSessionArtifact } from '../src/current.ts'
-import { SESSION_FORMAT_VERSION, Session, type SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
+import { SESSION_FORMAT_VERSION, type SessionId, type SessionSeq } from '@deepseek-ai/dsh-session'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import { createUnpublishedSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+
+/** A fresh Memory-backed provider owned by the calling test. */
+async function memoryFixtureContext(): Promise<Context> {
+  const fixtureCtx = new Context()
+  onTestFinished(() => fixtureCtx.fiber.dispose())
+  await fixtureCtx.plugin(MemorySessionDataService)
+  return fixtureCtx
+}
 
 function deepFreeze<T>(value: T): T {
   if (value !== null && typeof value === 'object') {
@@ -22,10 +32,10 @@ function deepFreeze<T>(value: T): T {
 describe('first-party Session format catalog', () => {
   const optionalProjectionTypes = new Set(['rich-inline/source-offload', 'rich-inline/tool-offload'])
 
-  it('supplies built-in current message interpreters and validates their durable references', () => {
+  it('supplies every required current message interpreter and validates its durable references', async () => {
     expect(currentSessionMessageProjections.map(projection => projection.type).sort())
       .toEqual([...MESSAGE_PROJECTION_EVENT_TYPES].filter(type => !optionalProjectionTypes.has(type)).sort())
-    const session = Session.create(brandString<SessionId>('projection-catalog'))
+    const session = await createUnpublishedSession(await memoryFixtureContext(), { id: brandString<SessionId>('projection-catalog') })
     session.append('user/message', createUserMessage({ content: [{ type: 'text', text: 'no image' }], source: { kind: 'user' } }), { surfaceOp: 'append' })
     const artifact = {
       header: { ...session.header, delegationDepth: 0 }, inheritedEventCount: 0,
@@ -34,8 +44,8 @@ describe('first-party Session format catalog', () => {
     expect(() => { validateInstalledCurrentSessionArtifact(artifact) }).toThrow(/image index 0 does not exist/)
   })
 
-  it.each([...optionalProjectionTypes])('requires an owning interpreter for %s throughout detached reads', (type) => {
-    const session = Session.create(brandString<SessionId>('optional-projection-catalog'))
+  it.each([...optionalProjectionTypes])('requires an owning interpreter for %s throughout detached reads', async (type) => {
+    const session = await createUnpublishedSession(await memoryFixtureContext(), { id: brandString<SessionId>('optional-projection-catalog') })
     const artifact = { header: { ...session.header, delegationDepth: 0 }, inheritedEventCount: 0,
       events: [{ type, seq: 0, time: 0, data: { targets: [] } }] }
     const validate = () => { validateInstalledCurrentSessionArtifact(artifact) }

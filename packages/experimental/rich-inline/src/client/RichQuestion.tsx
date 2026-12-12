@@ -1,8 +1,8 @@
 /** Trusted HTML forms settle the original question channel; no generated page authorizes tools. */
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
-import type { HostObservable, InjectFace, PropsLocale, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots'
-import { Button, MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { HostObservable, InjectFace, PropsLocale, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { Button, MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PendingQuestion } from '@deepseek-ai/dsh-client-ui-user-questions/client'
 import type { AskUserQuestionAnswerItem } from '@deepseek-ai/dsh-user-questions/types'
 import { richPaletteProperties } from '../shared/theme.ts'
@@ -100,15 +100,15 @@ export function RichQuestion(props: RichQuestionProps) {
   const markdownLabels = { code: { copyLabel: t('copy'), copiedLabel: t('copied'), toolbarLabels: {
     codeLabel: t('code'), wrapLabel: t('wrap'), unwrapLabel: t('unwrap'),
   } }, footnotes: t('footnotes') }
-  const edit = (value: RichQuestionDraft): void => {
+  const edit = useCallback((value: RichQuestionDraft): void => {
     pending.engage()
     actions.save(pending.key, value)
     setError(null)
-  }
-  const updateAnswer = (index: number, update: (answer: RichQuestionDraft['answers'][number]) => RichQuestionDraft['answers'][number]): void => {
+  }, [actions, pending])
+  const updateAnswer = useCallback((index: number, update: (answer: RichQuestionDraft['answers'][number]) => RichQuestionDraft['answers'][number]): void => {
     edit({ ...draft, answers: draft.answers.map((answer, at) => at === index ? update(answer) : answer) })
-  }
-  const send = (answers: AskUserQuestionAnswerItem[]): void => {
+  }, [draft, edit])
+  const send = useCallback((answers: AskUserQuestionAnswerItem[]): void => {
     if (locked || inFlight.current) return
     inFlight.current = true
     setBusy(true)
@@ -124,7 +124,19 @@ export function RichQuestion(props: RichQuestionProps) {
       setBusy(false)
       setError(cause instanceof Error ? cause.message : String(cause))
     })
-  }
+  }, [locked, card.channel, pending])
+  const skip = useMemo(() => draft.answers.map((_, index) => () => {
+    updateAnswer(index, current => ({ ...current, selected: [], custom: '', skipped: true }))
+  }), [draft.answers, updateAnswer])
+  const takeTime = useCallback(() => { pending.takeTime() }, [pending])
+  const dismiss = useCallback(() => {
+    void pending.dismiss().catch((cause: unknown) => { setError(cause instanceof Error ? cause.message : String(cause)) })
+  }, [pending])
+  const declinePlan = useCallback(() => {
+    if (review === undefined || decline === undefined) return
+    const custom = draft.answers[0]?.custom.trim()
+    send([{ id: review.id, selected: [decline.label], ...(custom ? { custom } : {}) }])
+  }, [draft.answers, review, decline, send])
   const submit = (): void => {
     if (review !== undefined) {
       if (!/^#\s+\S/u.test(plan.trim())) { setError(t('questionPlanInvalid')); return }
@@ -196,26 +208,19 @@ export function RichQuestion(props: RichQuestionProps) {
                 selected: question.multiSelect ? current.selected : [], skipped: false }))
             }} />
           </label>
-          {!readOnly && <div className={css.questionActions}><Button size="sm" variant="outline" disabled={locked} onClick={() => {
-            updateAnswer(index, current => ({ ...current, selected: [], custom: '', skipped: true }))
-          }}>{answer.skipped ? t('questionSkipped') : t('questionSkip')}</Button></div>}
+          {!readOnly && <div className={css.questionActions}><Button size="sm" variant="outline" disabled={locked} onClick={skip[index]}>{answer.skipped ? t('questionSkipped') : t('questionSkip')}</Button></div>}
         </fieldset>
       })}
       <footer className={css.footer}>
         <p role="alert" className={css.error}>{error}</p>
         <div className={css.actions}>
           {card.countdown !== undefined && !readOnly && <Button size="sm" variant="outline" disabled={busy}
-            onClick={() => { pending.takeTime() }}>{t('questionTakeTime')}</Button>}
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => {
-            void pending.dismiss().catch((cause: unknown) => { setError(cause instanceof Error ? cause.message : String(cause)) })
-          }}>{t('questionClose')}</Button>
+            onClick={takeTime}>{t('questionTakeTime')}</Button>}
+          <Button size="sm" variant="outline" disabled={busy} onClick={dismiss}>{t('questionClose')}</Button>
           {!readOnly && <Button type="submit" variant="primary" disabled={locked}>
             {t(review === undefined ? 'questionSubmit' : 'questionApprove')}
           </Button>}
-          {!readOnly && review !== undefined && decline !== undefined && <Button variant="outline" disabled={locked} onClick={() => {
-            const custom = draft.answers[0]?.custom.trim()
-            send([{ id: review.id, selected: [decline.label], ...(custom ? { custom } : {}) }])
-          }}>{t('questionDecline')}</Button>}
+          {!readOnly && review !== undefined && decline !== undefined && <Button variant="outline" disabled={locked} onClick={declinePlan}>{t('questionDecline')}</Button>}
         </div>
       </footer>
     </form>

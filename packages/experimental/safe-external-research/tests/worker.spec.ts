@@ -95,7 +95,7 @@ describe('minimal real AgentLoop worker', () => {
       { name: 'late_tool', agent, arguments: {} },
       { name: 'research_read', agent: other, arguments: { id: 's1' } },
       { name: 'research_read', agent, arguments: { id: 's1', url: 'https://evil.test' } },
-      { name: 'research_read', agent, arguments: { id: 's1' }, parent: Symbol('ptc') as ToolExecutionToken },
+      { name: 'research_read', agent, arguments: { id: 's1' }, parent: { token: Symbol('ptc') as ToolExecutionToken, host: undefined } },
     ]) {
       const out = await executeToolFixture(ctx, { ...input, callId: ToolCallId('denied'), signal: new AbortController().signal })
       expect(out.isError).toBe(true)

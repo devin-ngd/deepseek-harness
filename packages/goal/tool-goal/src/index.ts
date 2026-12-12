@@ -23,7 +23,8 @@ import {
   goalToolExecution,
   requireDirectHuman,
 } from './authority.ts'
-import { goalAuthorityProjection } from './authority-projection.ts'
+import type { GoalToolTurnReader } from './authority.ts'
+import { goalToolTurnProjectionDefinition } from './projection.ts'
 import { renderWrapupContext } from './wrapup.ts'
 
 export const name = 'tool-goal'
@@ -185,34 +186,32 @@ function present(title: string, kind: 'read' | 'other', rawInput?: unknown): Gen
 }
 
 /**
- * Register the goal authority projection, tools, and their shared policy section.
- * @param ctx - plugin context with its required services.
- * @param config - goal-tool policy configuration.
- * @returns the activation promise after the authority projection is ready.
- * @throws synchronously when the supplied configuration is invalid.
+ * Register the open-turn projection, then the three Codex-shaped goal tools
+ * that read it and their shared policy section. Invalid config rejects before
+ * anything registers.
+ * @param ctx - Plugin context carrying every {@link inject} service.
+ * @param config - Goal-tool policy.
+ * @returns after the projection, policy section, and tools are registered.
  */
-export const apply = (ctx: Context, config: Config): Promise<void> => {
+export async function apply(ctx: Context, config: Config): Promise<void> {
   const resolved = resolveConfig(config)
-  return register(ctx, resolved)
-}
-
-async function register(ctx: Context, resolved: ResolvedConfig): Promise<void> {
-  const authority = await ctx.sessionProjections.register(goalAuthorityProjection)
-  ctx.fiber.assertActive()
-  const readAuthority = (session: Parameters<typeof authority.stateOf>[0]) => authority.stateOf(session)
+  const turnProjection = await ctx.sessionProjections.register(goalToolTurnProjectionDefinition)
+  const turnOf: GoalToolTurnReader = session => turnProjection.stateOf(session)
   ctx.systemPrompt.section({
     name: 'tool:goal',
     order: ctx.systemPrompt.getSectionOrder('TOOL_GOAL'),
     text: guidance(resolved.blockedAfterConsecutiveRounds),
+    retirement: 'The goal-management tools are no longer available. Their guidance no longer applies.',
   })
 
   ctx.tools.register(defineTool({
     name: 'get_goal',
+    host: 'independent',
     description: GET_DESCRIPTION,
     parameters: {},
     output: GOAL_OUTPUT,
     execute(_args, exec) {
-      const execution = goalToolExecution(ctx, exec, readAuthority)
+      const execution = goalToolExecution(ctx, exec, turnOf)
       return Promise.resolve(goalValue(ctx.goals.get(execution.agent)))
     },
     presentCall: () => present('Read current goal', 'read'),
@@ -220,6 +219,7 @@ async function register(ctx: Context, resolved: ResolvedConfig): Promise<void> {
 
   ctx.tools.register(defineTool({
     name: 'create_goal',
+    host: 'independent',
     description: CREATE_DESCRIPTION,
     parameters: {
       objective: {
@@ -234,7 +234,7 @@ async function register(ctx: Context, resolved: ResolvedConfig): Promise<void> {
     },
     output: GOAL_OUTPUT,
     execute(args, exec) {
-      const execution = goalToolExecution(ctx, exec, readAuthority)
+      const execution = goalToolExecution(ctx, exec, turnOf)
       requireDirectHuman(ctx, execution)
       const goal = ctx.goals.create(execution.agent, {
         objective: args.objective,
@@ -247,6 +247,7 @@ async function register(ctx: Context, resolved: ResolvedConfig): Promise<void> {
 
   ctx.tools.register(defineTool({
     name: 'update_goal',
+    host: 'independent',
     description: 'Update the current goal.',
     parameters: {
       goal_id: { type: 'string', required: true, description: 'Exact id returned by get_goal.' },
@@ -267,7 +268,7 @@ async function register(ctx: Context, resolved: ResolvedConfig): Promise<void> {
     },
     output: GOAL_OUTPUT,
     execute(args, exec) {
-      const execution = goalToolExecution(ctx, exec, readAuthority)
+      const execution = goalToolExecution(ctx, exec, turnOf)
       const ref = goalRef(args.goal_id, args.revision)
       if (args.action === 'edit') {
         requireDirectHuman(ctx, execution)
