@@ -252,6 +252,7 @@ describe('ask_user_question tool', () => {
     // The legacy request stays unkeyed: its Client card has no tool call row to
     // reopen from, so closing that card still cancels the whole request.
     expect(seen[0]?.wait).toBeUndefined()
+    expect(seen[0]?.toolCallId).toBe('ask-legacy')
     expect(seen[0]?.agent).toBeUndefined()
     expect(seen[0]?.questions).toEqual([{ id: 'continue', question: 'Continue?' }])
 

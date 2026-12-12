@@ -588,6 +588,8 @@ export const LINK_MAP: Readonly<Record<string, string>> = {
   SessionWaitRequest: 'session.md',
   SessionWaitValue: 'session.md',
   PendingRemoteEventInfo: 'typert.md',
+  RemoteEventParticipant: 'typert.md',
+  RemoteEventParticipantPolicy: 'typert.md',
   SessionPromptRequest: 'session.md',
   SessionPromptValue: 'session.md',
   SessionRenameRequest: 'session.md',

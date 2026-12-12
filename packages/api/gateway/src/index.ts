@@ -37,6 +37,8 @@ import {
 import type {
   InvokeRemoteRequest,
   PendingRemoteEventInfo,
+  RemoteEventParticipant,
+  RemoteEventParticipantPolicy,
   TypertGateway,
   TypertGatewayErrorCode,
   TypertGatewayWireStream,
@@ -71,6 +73,8 @@ import {
 export type {
   InvokeRemoteRequest,
   PendingRemoteEventInfo,
+  RemoteEventParticipant,
+  RemoteEventParticipantPolicy,
   TypertGateway,
   TypertGatewayErrorCode,
   TypertGatewayWireStream,
@@ -138,6 +142,7 @@ interface PendingRemoteEvent {
   readonly source: TypertRemoteEventInvocation
   readonly frame: RemoteEventInvocationFrame
   readonly deliveries: Set<RemoteEventClient>
+  delegated: boolean
   releaseContext: () => void
   releaseSignal: () => void
 }
@@ -238,6 +243,8 @@ export class TypertGatewayService extends Service implements TypertGateway {
   private remoteEvents: RegisteredRemoteEventSource | undefined
   private readonly remoteEventClients = new Map<RemoteEventClientId, RemoteEventClient>()
   private readonly pendingRemoteEvents = new Map<RemoteEventId, PendingRemoteEvent>()
+  private readonly remoteEventParticipants = new Set<RemoteEventParticipantPolicy>()
+  private remoteEventParticipantsClosed = false
 
   /**
    * Register the Gateway against the active Typert registry.
@@ -252,6 +259,7 @@ export class TypertGatewayService extends Service implements TypertGateway {
     ctx.on('internal/service', () => {
       this.srcClaims = undefined
     })
+    ctx.effect(() => () => { this.disposeRemoteEventParticipants() }, 'api-gateway: Remote event participant cleanup')
     ctx.inject(['connection'], (connectionCtx) => {
       connectionCtx.connection.rpc.intercept(
         '/api',
@@ -318,6 +326,50 @@ export class TypertGatewayService extends Service implements TypertGateway {
    */
   getPendingRemoteEvents(): readonly PendingRemoteEventInfo[] {
     return [...this.pendingRemoteEvents.values()].map(({ frame }) => ({ event: frame.event, agentId: frame.agentId }))
+  }
+
+  /**
+   * Register an in-process participant for pending forwarded events.
+   * @param policy - trusted in-process carrier policy.
+   * @returns a scoped handle for the lifetime of that carrier.
+   */
+  registerRemoteEventParticipant(policy: RemoteEventParticipantPolicy): RemoteEventParticipant {
+    if (this.remoteEventParticipantsClosed) throw new Error('Remote event participant registration is closed')
+    const registration = { ...policy }
+    this.remoteEventParticipants.add(registration)
+    return {
+      pending: () => {
+        const frames: RemoteEventInvocationFrame[] = []
+        for (const pending of this.pendingRemoteEvents.values()) {
+          if (this.participantAdmits(registration, pending)) frames.push(structuredClone(pending.frame))
+        }
+        return frames
+      },
+      answer: (id, value) => {
+        const pending = this.pendingRemoteEvents.get(id)
+        if (pending === undefined || !this.participantAdmits(registration, pending) || !isRemoteJsonValue(value)) return false
+        const decision = structuredClone(value)
+        if (!registration.accepts(structuredClone(pending.frame), decision)
+          || this.pendingRemoteEvents.get(id) !== pending || !this.remoteEventParticipants.has(registration)) return false
+        this.settleRemoteEvent(pending, { kind: 'result', value: decision })
+        return true
+      },
+      dispose: () => {
+        if (!this.remoteEventParticipants.delete(registration)) return
+        for (const pending of this.pendingRemoteEvents.values()) this.delegateRemoteEventIfUnclaimed(pending)
+      },
+    }
+  }
+
+  private participantAdmits(policy: RemoteEventParticipantPolicy, pending: PendingRemoteEvent): boolean {
+    if (!this.remoteEventParticipants.has(policy)) return false
+    try {
+      return policy.admits(structuredClone(pending.frame), pending.source.context.subject)
+    } catch (error) {
+      void error
+      this.ctx.logger('api-gateway').warn('Remote event participant policy failed')
+      return false
+    }
   }
 
   /**
@@ -658,6 +710,7 @@ export class TypertGatewayService extends Service implements TypertGateway {
           request: projected.request,
         },
         deliveries: new Set(),
+        delegated: false,
         releaseContext,
         releaseSignal: () => {
           for (const signal of signals) signal.removeEventListener('abort', abort)
@@ -666,7 +719,7 @@ export class TypertGatewayService extends Service implements TypertGateway {
       this.pendingRemoteEvents.set(id, pending)
       for (const signal of signals) signal.addEventListener('abort', abort, { once: true })
       if ([...signals].some(signal => signal.aborted)) abort()
-      else {
+      else if (!pending.delegated) {
         for (const client of this.remoteEventClients.values()) {
           if (client.answers) this.deliverRemoteEvent(pending, client)
         }
@@ -699,8 +752,23 @@ export class TypertGatewayService extends Service implements TypertGateway {
     } else if (result.outcome.kind === 'rejected') {
       this.cancelRemoteEvent(pending, restoreRemoteEventRejection(result.outcome.error))
     } else if (pending.deliveries.size === 0) {
-      this.settleRemoteEvent(pending, { kind: 'next' })
+      pending.delegated = true
+      this.delegateRemoteEventIfUnclaimed(pending)
     }
+  }
+
+  private disposeRemoteEventParticipants(): void {
+    this.remoteEventParticipantsClosed = true
+    this.remoteEventParticipants.clear()
+    for (const pending of this.pendingRemoteEvents.values()) this.delegateRemoteEventIfUnclaimed(pending)
+  }
+
+  private delegateRemoteEventIfUnclaimed(pending: PendingRemoteEvent): void {
+    if (!pending.delegated || pending.deliveries.size !== 0) return
+    for (const policy of this.remoteEventParticipants) {
+      if (this.participantAdmits(policy, pending)) return
+    }
+    if (this.pendingRemoteEvents.get(pending.id) === pending) this.settleRemoteEvent(pending, { kind: 'next' })
   }
 
   private removeRemoteEventDelivery(pending: PendingRemoteEvent, client: RemoteEventClient): void {

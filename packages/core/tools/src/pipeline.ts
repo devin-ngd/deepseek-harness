@@ -472,6 +472,7 @@ export class ToolExecutionPipeline {
       agent: exec.agent,
       toolName: exec.name,
       callId: exec.callId,
+      ...exec.arguments !== undefined ? { argumentsJson: JSON.stringify(exec.arguments) } : {},
       ...ask.reason !== undefined ? { reason: ask.reason } : {},
       ...ask.displayReason !== undefined ? { displayReason: ask.displayReason } : {},
       signal: exec.signal,

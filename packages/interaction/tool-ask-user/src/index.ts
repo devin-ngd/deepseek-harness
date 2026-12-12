@@ -107,6 +107,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         })),
         ...exec.agent !== undefined ? { agent: exec.agent } : {},
         signal: exec.signal,
+        toolCallId: exec.callId,
       })
       return {
         answers: result.answers.map(answer => ({

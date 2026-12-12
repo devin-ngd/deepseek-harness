@@ -1423,6 +1423,117 @@ describe('Typert Remote streams', () => {
     await unregister()
   })
 
+  it('shares one pending decision with a scoped in-process participant and rejects stale or invalid answers', async () => {
+    const { ctx } = await setup(true)
+    const source = new RemoteEventSourceProbe()
+    const unregister = ctx.typertGateway.registerRemoteEvents(source.source, REMOTE_HOST)
+    const agent = ctx.extend()
+    const browser = await openEventClient(ctx, 'events-local-participant')
+    let admitted = true
+    const participant = ctx.typertGateway.registerRemoteEventParticipant({
+      admits: frame => admitted && frame.event === 'fixture/approval',
+      accepts: (_frame, value) => value === 'allowed',
+    })
+    try {
+      const pending = pendingInvocation(agent)
+      source.push(pending.dispatch)
+      await vi.waitFor(() => { expect(deliveredInvocation(browser)).toBeDefined() })
+      const frame = deliveredInvocation(browser)!
+      expect(participant.pending()).toEqual([frame])
+      expect(participant.answer(frame.eventId, 'invalid')).toBe(false)
+      admitted = false
+      expect(participant.pending()).toHaveLength(0)
+      expect(participant.answer(frame.eventId, 'allowed')).toBe(false)
+      admitted = true
+      expect(participant.answer(frame.eventId, 'allowed')).toBe(true)
+      expect(participant.answer(frame.eventId, 'allowed')).toBe(false)
+      await expect(pending.outcome).resolves.toEqual({ kind: 'result', value: 'allowed' })
+      await vi.waitFor(() => { expect(browser.frames).toContainEqual({
+        type: 'item', streamId: browser.streamId, value: { type: 'cancel', eventId: frame.eventId },
+      }) })
+      await sendEventResult(browser, frame, { kind: 'result', value: 'rejected' })
+      expect(pending.resolve).toHaveBeenCalledTimes(1)
+    } finally {
+      participant.dispose()
+      browser.socket.close()
+      await unregister()
+    }
+  })
+
+  it('rejects a late phone decision after the desktop already answered', async () => {
+    const { ctx } = await setup(true)
+    const source = new RemoteEventSourceProbe()
+    const unregister = ctx.typertGateway.registerRemoteEvents(source.source, REMOTE_HOST)
+    const browser = await openEventClient(ctx, 'events-desktop-wins')
+    const participant = ctx.typertGateway.registerRemoteEventParticipant({ admits: () => true, accepts: () => true })
+    try {
+      const pending = pendingInvocation(ctx.extend())
+      source.push(pending.dispatch)
+      await vi.waitFor(() => { expect(deliveredInvocation(browser)).toBeDefined() })
+      const frame = deliveredInvocation(browser)!
+      expect(participant.pending()).toEqual([frame])
+      await sendEventResult(browser, frame, { kind: 'result', value: 'rejected' })
+      await expect(pending.outcome).resolves.toEqual({ kind: 'result', value: 'rejected' })
+      expect(participant.pending()).toEqual([])
+      expect(participant.answer(frame.eventId, 'allowed')).toBe(false)
+      expect(pending.resolve).toHaveBeenCalledTimes(1)
+    } finally {
+      participant.dispose()
+      browser.socket.close()
+      await unregister()
+    }
+  })
+
+  it('withdraws an in-process participant when the desktop delegated the request', async () => {
+    const { ctx } = await setup(true)
+    const source = new RemoteEventSourceProbe()
+    const unregister = ctx.typertGateway.registerRemoteEvents(source.source, REMOTE_HOST)
+    const browser = await openEventClient(ctx, 'events-local-delegate')
+    const participant = ctx.typertGateway.registerRemoteEventParticipant({ admits: () => true, accepts: () => true })
+    try {
+      const pending = pendingInvocation(ctx.extend())
+      source.push(pending.dispatch)
+      await vi.waitFor(() => { expect(deliveredInvocation(browser)).toBeDefined() })
+      const frame = deliveredInvocation(browser)!
+      await sendEventResult(browser, frame, { kind: 'next' })
+      expect(participant.pending()).toEqual([frame])
+      expect(pending.resolve).not.toHaveBeenCalled()
+      participant.dispose()
+      expect(participant.answer(frame.eventId, 'allowed')).toBe(false)
+      await expect(pending.outcome).resolves.toEqual({ kind: 'next' })
+    } finally {
+      participant.dispose()
+      browser.socket.close()
+      await unregister()
+    }
+  })
+
+  it('withdraws in-process participants when the Gateway service is disposed', async () => {
+    const { ctx } = await setup(true)
+    const source = new RemoteEventSourceProbe()
+    ctx.typertGateway.registerRemoteEvents(source.source, REMOTE_HOST)
+    const browser = await openEventClient(ctx, 'events-local-dispose')
+    const gateway = ctx.typertGateway
+    const participant = gateway.registerRemoteEventParticipant({ admits: () => true, accepts: () => true })
+    try {
+      const pending = pendingInvocation(ctx.extend())
+      const disposed = expect(pending.outcome).rejects.toThrow('Agent Context was released')
+      source.push(pending.dispatch)
+      await vi.waitFor(() => { expect(deliveredInvocation(browser)).toBeDefined() })
+      const frame = deliveredInvocation(browser)!
+      await sendEventResult(browser, frame, { kind: 'next' })
+      expect(participant.pending()).toEqual([frame])
+      await ctx.fiber.dispose()
+      expect(participant.pending()).toEqual([])
+      expect(participant.answer(frame.eventId, 'allowed')).toBe(false)
+      expect(() => gateway.registerRemoteEventParticipant({ admits: () => true, accepts: () => true })).toThrow('registration is closed')
+      await disposed
+    } finally {
+      participant.dispose()
+      browser.socket.close()
+    }
+  })
+
   it('rejects the Host waterfall with the first Client listener rejection', async () => {
     const { ctx } = await setup(true)
     const source = new RemoteEventSourceProbe()

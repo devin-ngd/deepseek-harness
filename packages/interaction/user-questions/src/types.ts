@@ -152,6 +152,8 @@ export interface AskUserQuestionRequestEvent {
   agent?: Agent
   /** Cancellation lifetime of the pending request. */
   signal?: AbortSignal
+  /** Originating blocking tool call, when supplied by the tool. Leaves the existing Client wait and card lifecycle unchanged. */
+  toolCallId?: ToolCallId
   /**
    * Tool call the Client card is keyed by. Timed answerers attach to the
    * business wait stream before starting their local countdown.

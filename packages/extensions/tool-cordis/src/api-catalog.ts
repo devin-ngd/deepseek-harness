@@ -4841,6 +4841,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'detached event names and Agent identities.',
       },
       {
+        signature: 'registerRemoteEventParticipant(policy: RemoteEventParticipantPolicy): RemoteEventParticipant',
+        description: 'Register an in-process participant for pending forwarded events.',
+        parameters: [{ name: 'policy', description: 'trusted in-process carrier policy.' }],
+        returns: 'a scoped handle for the lifetime of that carrier.',
+      },
+      {
         signature: 'registerRemoteEvents( source: TypertRemoteEventSource, host: RemoteEventHostInfo, ): () => Promise<void>',
         description: 'Register the sole application-selected forwarded-event source.',
         parameters: [{ name: 'source', description: 'stream factory installed by the Remote assembly.' }, { name: 'host', description: 'stable Host facts included in each Client generation\'s opening frame.' }],
@@ -6399,7 +6405,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ApprovalRequestEvent',
-    declaration: 'export interface ApprovalRequestEvent {\n    readonly agent: Agent;\n    readonly toolName: string;\n    readonly callId?: ToolCallId;\n    readonly reason?: string;\n    readonly displayReason?: {\n        readonly en: string;\n        readonly [locale: string]: string;\n    };\n    readonly signal?: AbortSignal;\n}',
+    declaration: 'export interface ApprovalRequestEvent {\n    readonly agent: Agent;\n    readonly toolName: string;\n    readonly callId?: ToolCallId;\n    readonly argumentsJson?: string;\n    readonly reason?: string;\n    readonly displayReason?: {\n        readonly en: string;\n        readonly [locale: string]: string;\n    };\n    readonly signal?: AbortSignal;\n}',
   },
   {
     name: 'ArchiveSessionOptions',
@@ -6435,7 +6441,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'AskUserQuestionRequestEvent',
-    declaration: 'export interface AskUserQuestionRequestEvent {\n    questions: AskUserQuestionItem[];\n    agent?: Agent;\n    signal?: AbortSignal;\n    wait?: {\n        callId: ToolCallId;\n        timed?: boolean;\n    };\n}',
+    declaration: 'export interface AskUserQuestionRequestEvent {\n    questions: AskUserQuestionItem[];\n    agent?: Agent;\n    signal?: AbortSignal;\n    toolCallId?: ToolCallId;\n    wait?: {\n        callId: ToolCallId;\n        timed?: boolean;\n    };\n}',
   },
   {
     name: 'AssembleContext',
@@ -9220,6 +9226,22 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'RemoteEventHostInfo',
     declaration: 'export interface RemoteEventHostInfo {\n    readonly home: string;\n}',
+  },
+  {
+    name: 'RemoteEventId',
+    declaration: 'export type RemoteEventId = Branded<\'RemoteEventId\'>;',
+  },
+  {
+    name: 'RemoteEventInvocationFrame',
+    declaration: 'export interface RemoteEventInvocationFrame {\n    readonly type: \'waterfall\';\n    readonly event: string;\n    readonly eventId: RemoteEventId;\n    readonly agentId: RemoteEventAgentId;\n    readonly request: Readonly<Record<string, unknown>>;\n}',
+  },
+  {
+    name: 'RemoteEventParticipant',
+    declaration: 'export interface RemoteEventParticipant {\n    pending(): readonly RemoteEventInvocationFrame[];\n    answer(id: RemoteEventId, value: unknown): boolean;\n    dispose(): void;\n}',
+  },
+  {
+    name: 'RemoteEventParticipantPolicy',
+    declaration: 'export interface RemoteEventParticipantPolicy {\n    admits(frame: RemoteEventInvocationFrame, subject: object): boolean;\n    accepts(frame: RemoteEventInvocationFrame, value: unknown): boolean;\n}',
   },
   {
     name: 'RemoteStream',

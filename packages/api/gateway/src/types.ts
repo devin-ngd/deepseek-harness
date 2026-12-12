@@ -5,7 +5,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { PeerScope, RemoteUplinkWindow, TypertResourceReader } from '@deepseek-ai/dsh-typert-protocol'
-import type { RemoteEventAgentId, RemoteEventHostInfo } from './stream-protocol.ts'
+import type { RemoteEventAgentId, RemoteEventHostInfo, RemoteEventId, RemoteEventInvocationFrame } from './stream-protocol.ts'
 
 /** One Remote method request after a carrier has decoded its envelope. */
 export interface InvokeRemoteRequest {
@@ -150,6 +150,36 @@ export interface PendingRemoteEventInfo {
   readonly agentId: RemoteEventAgentId
 }
 
+/** An in-process carrier's scoped access to the Gateway's live waterfall requests. */
+export interface RemoteEventParticipant {
+  /** @returns detached pending requests admitted by this participant's policy. */
+  pending(): readonly RemoteEventInvocationFrame[]
+  /**
+   * @param id - exact request to settle.
+   * @param value - decision checked by the participant.
+   * @returns whether this decision won settlement.
+   */
+  answer(id: RemoteEventId, value: unknown): boolean
+  /** Withdraw this participant from every unsettled request. */
+  dispose(): void
+}
+
+/** Policy owned by the in-process carrier, evaluated again immediately before a decision. */
+export interface RemoteEventParticipantPolicy {
+  /**
+   * @param frame - detached pending request.
+   * @param subject - live scoped subject.
+   * @returns whether the carrier may present and answer this request.
+   */
+  admits(frame: RemoteEventInvocationFrame, subject: object): boolean
+  /**
+   * @param frame - detached pending request.
+   * @param value - candidate decision.
+   * @returns whether the decision satisfies the request's business rules.
+   */
+  accepts(frame: RemoteEventInvocationFrame, value: unknown): boolean
+}
+
 /** Host dispatcher consumed by Connection adapters. */
 export interface TypertGateway {
   /** Carrier adapter shared by WebSocket and in-process transports. */
@@ -163,6 +193,12 @@ export interface TypertGateway {
 
   /** @returns detached metadata for all unsettled forwarded events in arrival order. */
   getPendingRemoteEvents(): readonly PendingRemoteEventInfo[]
+
+  /**
+   * @param policy - Host-owned access and result checks.
+   * @returns an in-process registration that shares first-answer settlement with desktop clients.
+   */
+  registerRemoteEventParticipant(policy: RemoteEventParticipantPolicy): RemoteEventParticipant
 
   /**
    * Register the application-selected forwarded-event source.

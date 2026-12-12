@@ -434,6 +434,8 @@ type TypertGatewayErrorCode =
   | 'gateway/uplink-overflow'
 ```
 
+进程内参与方通过[参与方类型](../../packages/api/gateway/src/types.ts)读取获准访问的待处理请求并提交一次经校验的决定。载体关闭时必须释放其注册。
+
 ```ts type-equiv
 /** Host dispatcher consumed by Connection adapters. */
 interface TypertGateway {
@@ -446,6 +448,11 @@ interface TypertGateway {
   hasLiveClient(): boolean
   /** @returns detached metadata for all unsettled forwarded events in arrival order. */
   getPendingRemoteEvents(): readonly PendingRemoteEventInfo[]
+  /**
+   * @param policy - Host-owned access and result checks.
+   * @returns an in-process registration that shares first-answer settlement with desktop clients.
+   */
+  registerRemoteEventParticipant(policy: RemoteEventParticipantPolicy): RemoteEventParticipant
   /**
    * Register the application-selected forwarded-event source.
    * @param source - stream factory installed by the Remote assembly.
@@ -671,6 +678,13 @@ hasLiveClient(): boolean
  * @returns detached event names and Agent identities.
  */
 getPendingRemoteEvents(): readonly PendingRemoteEventInfo[]
+
+/**
+ * Register an in-process participant for pending forwarded events.
+ * @param policy - trusted in-process carrier policy.
+ * @returns a scoped handle for the lifetime of that carrier.
+ */
+registerRemoteEventParticipant(policy: RemoteEventParticipantPolicy): RemoteEventParticipant
 
 /**
  * Register the sole application-selected forwarded-event source.
