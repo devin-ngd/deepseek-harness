@@ -32,6 +32,14 @@ export type WorkspaceStateStream = RemoteSnapshotStream<
 >
 
 declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /**
+     * A successful Session creation returned an id absent from its Workspace.
+     * @mode emit
+     */
+    'workspace/membership-stale'(): void
+  }
+
   interface Context {
     /** React-free Client Workspace state and commands. */
     workspaces: import('./service.ts').IWorkspaces
@@ -48,12 +56,23 @@ export const inject = ['remote', 'remote.workspace']
 export function apply(ctx: Context): void {
   const model = new ClientWorkspaceModel(ctx.remote.workspace)
   new WorkspaceController(ctx, model)
-  const control = createWorkspaceStateStream(ctx.remote, {
+  const open = (): WorkspaceStateStream => createWorkspaceStateStream(ctx.remote, {
     accept: model,
     carrierFailed: () => { model.handleCarrierFailure() },
     failed: (error) => { model.handleStreamFailure(error) },
   })
+  let control = open()
   control.start()
+  ctx.on('workspace/membership-stale', () => {
+    // A terminal failure closes the consumer, so restart alone cannot reopen it.
+    if (model.getSnapshot().state === 'error') {
+      model.handleCarrierFailure()
+      control = open()
+      control.start()
+    } else {
+      control.restart()
+    }
+  })
   ctx.effect(
     () => async () => { await control.dispose() },
     'workspace-controller.client.control',

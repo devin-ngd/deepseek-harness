@@ -70,6 +70,21 @@ function streamStates(mock: RemoteMock): string[] {
 }
 
 describe('Workspace Controller Client apply', () => {
+  pluginTest('recovers missed Session attachments from a fresh follow baseline', async ({ mock, start }) => {
+    const sessions = [sid('new'), sid('earlier')]
+    const client = await pluginClient(mock, start, followGenerations([
+      openStream([baseline('project')]),
+      openStream([{ type: 'baseline', value: {
+        ...baseline().value, items: [workspace('project', { sessionIds: sessions })],
+      } }]),
+    ]))
+    const list = client.ctx.workspaces.list
+    await vi.waitFor(() => { expect(list.getSnapshot().items[0]?.sessionIds).toEqual([]) })
+    client.ctx.emit('workspace/membership-stale')
+    await vi.waitFor(() => { expect(list.getSnapshot().items[0]?.sessionIds).toEqual(sessions) })
+    expect(streamStates(mock)).toEqual(['cancelled', 'open'])
+  }, COLD_BOOT_TIMEOUT_MS)
+
   pluginTest('provides the Workspace service and stops its follow generation with the plugin fiber', async ({ mock, start }) => {
     const client = await pluginClient(mock, start, openStream([baseline('mounted')]))
     await vi.waitFor(() => {
@@ -84,6 +99,21 @@ describe('Workspace Controller Client apply', () => {
 
     expect(streamStates(client.mock)).toEqual(['cancelled'])
     expect(client.ctx.get('workspaces')).toBeUndefined()
+  }, COLD_BOOT_TIMEOUT_MS)
+
+  pluginTest('reopens a terminated follow when creation exposes stale membership', async ({ mock, start }) => {
+    const client = await pluginClient(mock, start, followGenerations([
+      openStream([baseline('old'), baseline('duplicate')]),
+      openStream([baseline('fresh')]),
+    ]))
+    const list = client.ctx.workspaces.list
+    await vi.waitFor(() => { expect(list.getSnapshot().state).toBe('error') })
+    client.ctx.emit('workspace/membership-stale')
+    await vi.waitFor(() => {
+      expect(list.getSnapshot()).toMatchObject({ state: 'idle', items: [{ workspaceId: 'fresh' }] })
+    })
+    await client.unload(SELF)
+    expect(streamStates(mock)).toEqual(['cancelled', 'cancelled'])
   }, COLD_BOOT_TIMEOUT_MS)
 
   pluginTest('reopens the follow and re-provides the service across a Loader rebuild', async ({ mock, start }) => {

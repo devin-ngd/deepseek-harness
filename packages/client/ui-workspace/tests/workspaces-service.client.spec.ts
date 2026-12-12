@@ -763,7 +763,10 @@ describe('UiWorkspaceService', () => {
       ], 'pending'),
       workspaces: workspaceState([workspace('a', [sid('blank')]), workspace('b', [sid('archived')])], [sid('archived')]),
     })
+    const stale = vi.fn()
+    b.ctx.on('workspace/membership-stale', stale)
     await expect(b.uiWorkspace.connectWorkspace(wid('a'))).resolves.toBe(sid('blank'))
+    expect(stale).not.toHaveBeenCalled()
     expect(b.sessions.create).toHaveBeenCalledExactlyOnceWith({ workspaceId: wid('a'), sessionId: sid('blank') })
     b.sessions.create.mockClear()
     b.sessions.retain.mockClear()
@@ -774,6 +777,7 @@ describe('UiWorkspaceService', () => {
     expect(b.sessions.create).toHaveBeenCalledOnce()
     created.resolve(sid('new'))
     await expect(Promise.all([first, second])).resolves.toEqual([sid('new'), sid('new')])
+    expect(stale).toHaveBeenCalledOnce()
     await expect(b.uiWorkspace.connectWorkspace(wid('missing'))).rejects.toThrow('unknown workspace')
     expect(b.sessions.retain).not.toHaveBeenCalled()
   })

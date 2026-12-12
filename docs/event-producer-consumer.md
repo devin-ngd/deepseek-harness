@@ -140,6 +140,7 @@ Application listeners are outside this package matrix. Desktop Host subscribes t
 | `workspace/archive-followup-failed` | `client-ui-forge` (`emit`) | `ui-workspace` |
 | `workspace/archive-followup-settled` | `client-ui-forge` (`emit`) | `ui-workspace` |
 | `workspace/archive-notice` | `ui-workspace` (`waterfall`) | `client-ui-forge` |
+| `workspace/membership-stale` | `ui-workspace` (`emit`) | `workspace-controller` |
 <!-- END GENERATED event-producer-consumer:undeclared -->
 
 Maintenance mode: generated: Cordis event declarations and producer/listener edges are resolved from the repository TypeScript Program.

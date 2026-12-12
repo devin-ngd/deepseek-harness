@@ -269,6 +269,10 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     readonly agentPreset?: string
   }): Promise<SessionId> {
     const sessionId = await this.sessions.create(request)
+    const workspace = this.workspaces.list.getSnapshot().items.find(item => item.workspaceId === request.workspaceId)
+    if (!this.lifetime.signal.aborted && workspace !== undefined && !workspace.sessionIds.includes(sessionId)) {
+      this.ctx.emit('workspace/membership-stale')
+    }
     const named = request.sessionId
     if (named !== undefined && named !== sessionId) {
       void this.sessions.refreshProjections(named).catch((reason: unknown) => {
