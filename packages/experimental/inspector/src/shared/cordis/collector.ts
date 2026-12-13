@@ -8,7 +8,6 @@ import {
   type CordisFiberTreeNode,
   type CordisTreeSnapshot,
 } from './snapshot.ts'
-import type { InspectorObjectHandle } from './ids.ts'
 import { RealmObjectRegistry } from './object-registry.ts'
 
 const SHADOW = Symbol.for('cordis.shadow')
@@ -101,14 +100,18 @@ export class CordisTreeCollector {
       root,
       truncated,
     }
-    while (jsonByteLength(snapshot as unknown as InspectorJsonValue) > this.limits.maxBytes) {
+    let bytes = treeBytes(snapshot)
+    while (bytes > this.limits.maxBytes) {
       const removed = pruneLast(root)
-      if (removed.length === 0) break
-      for (const handle of removed) objects.release(handle)
-      snapshot = { ...snapshot, truncated: true }
-    }
-    if (jsonByteLength(snapshot as unknown as InspectorJsonValue) > this.limits.maxBytes) {
-      throw new Error('inspector: Cordis root exceeds the source-frame byte limit')
+      if (removed === undefined) throw new Error('inspector: Cordis root exceeds the source-frame byte limit')
+      bytes -= treeBytes(removed.node) + removed.separatorBytes
+      objects.release(removed.node.objectHandle)
+      if (removed.node.kind === 'fiber') objects.release(removed.node.children[0].objectHandle)
+      if (!snapshot.truncated) {
+        // JSON true occupies one byte less than false.
+        bytes--
+        snapshot = { ...snapshot, truncated: true }
+      }
     }
     objects.commit()
     return snapshot
@@ -181,18 +184,16 @@ function unwrapContext(value: unknown): unknown {
   return current
 }
 
-function pruneLast(context: MutableContextNode): InspectorObjectHandle[] {
+function treeBytes(snapshot: CordisTreeSnapshot | MutableTreeNode): number {
+  return jsonByteLength(snapshot as unknown as InspectorJsonValue)
+}
+
+/** Remove a leaf with its preceding JSON comma, keeping a Fiber and its owned Context together. */
+function pruneLast(context: MutableContextNode): { node: MutableTreeNode; separatorBytes: number } | undefined {
   const child = context.children.at(-1)
-  if (child === undefined) return []
-  if (child.kind === 'context') {
-    const nested = pruneLast(child)
-    if (nested.length > 0) return nested
-    context.children.pop()
-    return [child.objectHandle]
-  }
-  const owned = child.children[0]
-  const nested = pruneLast(owned)
-  if (nested.length > 0) return nested
+  if (child === undefined) return undefined
+  const nested = pruneLast(child.kind === 'context' ? child : child.children[0])
+  if (nested !== undefined) return nested
   context.children.pop()
-  return [child.objectHandle, owned.objectHandle]
+  return { node: child, separatorBytes: context.children.length > 0 ? 1 : 0 }
 }

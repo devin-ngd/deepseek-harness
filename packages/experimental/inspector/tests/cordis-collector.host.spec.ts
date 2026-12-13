@@ -1,7 +1,7 @@
 /** Context and Fiber identities collected from live Cordis plugins. */
 
 import { Context, Service, type Fiber } from '@deepseek-ai/cordis'
-import { assert, describe, expect, it, type TestContext } from 'vitest'
+import { assert, describe, expect, it, vi, type TestContext } from 'vitest'
 import { CordisTreeCollector } from '../src/shared/cordis/collector.ts'
 import type { CordisTreeNode } from '../src/shared/cordis/snapshot.ts'
 
@@ -39,6 +39,31 @@ function* walk(node: CordisTreeNode): Generator<CordisTreeNode> {
 }
 
 describe('Cordis collector live object identities', () => {
+  it('keeps the exact byte-fitting prefix without re-encoding the tree for every removed Fiber', async (test) => {
+    const { root, collector } = setup(test)
+    for (let i = 0; i < 24; i++) await root.plugin({ name: `child-${i}`, apply() {} })
+    const full = collector.snapshot()
+    expect(full.root.children).toHaveLength(24)
+    const prefix = { ...full.root, children: full.root.children.slice(0, 2) }
+    const maxBytes = Buffer.byteLength(JSON.stringify({ ...full, root: prefix, truncated: true }))
+    const bounded = new CordisTreeCollector(root, { maxNodes: 100, maxBytes })
+    test.onTestFinished(() => { bounded.close() })
+    const stringify = vi.spyOn(JSON, 'stringify')
+    let snapshot
+    try {
+      snapshot = bounded.snapshot()
+      expect(stringify.mock.calls.filter(([value]) => value?.root !== undefined).length).toBeLessThanOrEqual(2)
+    } finally {
+      stringify.mockRestore()
+    }
+    expect(snapshot.root).toEqual(prefix)
+    expect(snapshot.truncated).toBe(true)
+    expect(Buffer.byteLength(JSON.stringify(snapshot))).toBe(maxBytes)
+    for (const node of full.root.children.slice(2).flatMap(child => [...walk(child)])) {
+      expect(bounded.objects.resolve(node.objectHandle)).toBeUndefined()
+    }
+  })
+
   it('retains a service-created Fiber with its canonical Context', async (test) => {
     const { root, collector } = setup(test)
     const provider = await root.plugin(CollectorSpawner)
