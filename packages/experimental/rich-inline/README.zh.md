@@ -169,6 +169,8 @@ Agent 生成完整代码并返回发布对象或旧格式标记，插件负责�
 <details>
 <summary>实现细节——点击展开</summary>
 
+Rich Inline 通过宿主的 `AgentToolRegistry` 注册工具。配置中的插件提供 `sessions` 和 `sessionQuery` 服务。本包在测试中使用 Session Store，只从 Session Query 和 PTC 工具注册表导入类型。
+
 可信问题表单注册到标准 `conversation.composer` 链，只在启用的会话中选取现有 `PendingQuestion` 对象。渲染器通过注入的 keyed hook 绑定其可观察状态，回答、倒计时、焦点和关闭操作仍由该对象负责。其他交互和会话保留普通输入面板。
 
 | 文件 | 职责 |

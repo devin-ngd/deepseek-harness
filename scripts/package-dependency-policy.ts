@@ -100,6 +100,7 @@ const SAFE_HOST_DEPENDENCY_EXPORTS = {
   '@deepseek-ai/dsh-session-format': ['sessionFormatLogFilename'],
   // A string constant: the error code a kernel read reports for an unregistered state key.
   '@deepseek-ai/dsh-session-data': ['SESSION_STATE_UNREGISTERED'],
+  // Validates and returns the caller's own domain specification.
   '@deepseek-ai/dsh-storage-domain': ['defineDomain'],
   '@deepseek-ai/dsh-timeout': ['MAX_TIMER_DELAY_MS'],
   // Both operate only on the caller's subprocess service and handle; the module memoizes only the binary path.
@@ -151,9 +152,9 @@ const PEER_REQUIRED_HOST_EXPORTS = {
   '@deepseek-ai/dsh-scope': ['carrierKeyOf', 'createScope', 'scopeChainOf', 'scopeOf', 'scopeTarget'],
   // The DeepSeek chat importer writes its seed header with the installed Session format version.
   // The side conversation's fork seed and offsets follow the installed Session log's event validation.
-  // The Session Store declares the definition package as a peer: it checks, folds, and forks logs with the installed copy.
+  // Session Store checks, folds, and forks logs with the installed copy. History readers match copy errors by class.
   '@deepseek-ai/dsh-session': [
-    'SESSION_FORMAT_VERSION', 'SessionLogOffset', 'buildForkSeed',
+    'SESSION_FORMAT_VERSION', 'SessionHistoryCopyError', 'SessionLogOffset', 'buildForkSeed',
     'MESSAGE_PROJECTION_EVENT_TYPES', 'SessionSeq', 'assertSourceEventReferences', 'checkSessionLog',
     'deriveEventMessage', 'needsInheritedSeedMarker', 'validateSessionEventData', 'validateSurfaceMetadata',
   ],
@@ -167,14 +168,15 @@ const PEER_REQUIRED_HOST_EXPORTS = {
   '@deepseek-ai/dsh-session-title': ['normalizeSessionTitle'],
   // Error classes have instance identity; CUA and Liveshare throw the registry's own copy so `instanceof` against it matches.
   '@deepseek-ai/dsh-tools': ['defineTool', 'ToolArgsError', 'ToolContextUnavailableError', 'RUN_CODE_NAME'],
+  // Rich Inline includes its per-Agent registry in the installed tools service.
+  '@deepseek-ai/dsh-tools/pipeline': ['AgentToolRegistry'],
   // Readers recognize a deadline's TimeoutReason only by `instanceof` against their own copy.
   '@deepseek-ai/dsh-timeout': ['deadline', 'timeoutOf'],
   // Imported web tool results must render exactly like the installed web tools' results and cards.
   '@deepseek-ai/dsh-tool-web': ['fetchMetaFromValue', 'formatFetchOutput', 'formatSearchOutput', 'searchMetaFromValue'],
-  '@deepseek-ai/dsh-llm': ['createUserMessage'],
   '@deepseek-ai/dsh-llm/assistant-stream': ['lastAssistantStreamChunk'],
   '@deepseek-ai/dsh-session-format-catalog/message-projections': ['registerCurrentSessionMessageProjection'],
-  '@deepseek-ai/dsh-storage-domain': ['defineDomain', 'domainTable'],
+  '@deepseek-ai/dsh-storage-domain': ['domainTable'],
 } as const satisfies HostDependencyExports
 
 /** Exact import specifier to reviewed runtime exports. */

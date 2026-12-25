@@ -263,7 +263,7 @@ describe('package dependency scope', () => {
     expect(PACKAGE_DEPENDENCY_POLICY.peerRequiredHostExports['@deepseek-ai/dsh-fs']).toEqual(['FsError'])
     expect(PACKAGE_DEPENDENCY_POLICY.peerRequiredHostExports['@deepseek-ai/dsh-agent']).toEqual(['emitAgentEvent', 'installModelSelection'])
     expect(PACKAGE_DEPENDENCY_POLICY.peerRequiredHostExports['@deepseek-ai/dsh-session']).toEqual([
-      'SESSION_FORMAT_VERSION', 'SessionLogOffset', 'buildForkSeed',
+      'SESSION_FORMAT_VERSION', 'SessionHistoryCopyError', 'SessionLogOffset', 'buildForkSeed',
       'MESSAGE_PROJECTION_EVENT_TYPES', 'SessionSeq', 'assertSourceEventReferences', 'checkSessionLog',
       'deriveEventMessage', 'needsInheritedSeedMarker', 'validateSessionEventData', 'validateSurfaceMetadata',
     ])
@@ -272,6 +272,17 @@ describe('package dependency scope', () => {
     expect(PACKAGE_DEPENDENCY_POLICY.peerRequiredHostExports['@deepseek-ai/dsh-session-query']).toEqual(['SessionQueryError'])
     expect(PACKAGE_DEPENDENCY_POLICY.peerRequiredHostExports['@deepseek-ai/dsh-session-title']).toEqual(['normalizeSessionTitle'])
     expect(PACKAGE_DEPENDENCY_POLICY.peerRequiredHostExports['@deepseek-ai/dsh-timeout']).toEqual(['deadline', 'timeoutOf'])
+  })
+
+  it('keeps message and domain factories duplicate-safe and shares history errors and Agent registries', () => {
+    const { safeHostDependencyExports: safe, peerRequiredHostExports: peer } = PACKAGE_DEPENDENCY_POLICY
+    expect(safe['@deepseek-ai/dsh-llm']).toContain('createUserMessage')
+    expect(peer['@deepseek-ai/dsh-llm'] ?? []).not.toContain('createUserMessage')
+    expect(safe['@deepseek-ai/dsh-storage-domain']).toContain('defineDomain')
+    expect(peer['@deepseek-ai/dsh-storage-domain']).toEqual(['domainTable'])
+    expect(safe['@deepseek-ai/dsh-session'] ?? []).not.toContain('SessionHistoryCopyError')
+    expect(peer['@deepseek-ai/dsh-tools/pipeline']).toEqual(['AgentToolRegistry'])
+    expect(safe['@deepseek-ai/dsh-tools/pipeline'] ?? []).not.toContain('AgentToolRegistry')
   })
 
   it('discovers the Client directory, dsh.client declarations, and configured Host packages', () => {

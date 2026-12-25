@@ -169,6 +169,8 @@ The Agent authors complete code and returns the publication or legacy marker; th
 <details>
 <summary>Implementation internals — click to expand</summary>
 
+Rich Inline registers tools through the Host's `AgentToolRegistry`. The profile supplies the `sessions` and `sessionQuery` services. The package uses Session Store in tests and imports only types from Session Query and the PTC tool registry.
+
 Trusted question forms register on the standard `conversation.composer` chain and select the existing `PendingQuestion` carrier only in enabled sessions. The renderer binds the carrier's observable state through an injected keyed hook, preserving its answer, countdown, focus and dismissal ownership. Other interactions and sessions retain their ordinary composer.
 
 | File | Responsibility |
