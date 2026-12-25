@@ -40,6 +40,7 @@ interface StoredSession {
 }
 
 interface HarnessOptions {
+  readonly restoreOwnedData?: boolean
   /** Declared presets; the first is the default. Omitted, no roster is composed. */
   readonly presets?: readonly string[]
   /** Stored Sessions keyed by id. */
@@ -185,7 +186,12 @@ async function harness(options: HarnessOptions = {}) {
       const { session, data } = await reopen(id)
       return publish(session, data, resume.setup)
     },
-    createFromData: () => Promise.reject(new Error('unexpected createFromData')),
+    async createFromData(_ownerCtx, data, restore) {
+      if (!options.restoreOwnedData) throw new Error('unexpected createFromData')
+      const session = prepareStoredSession(ctx, data, { mode: 'restore' })
+      await data.flush()
+      return publish(session, data, restore.setup)
+    },
   }
   ctx.agents.setFactory(factory)
   const remote = await createSessionTestRemote(ctx, {
@@ -225,6 +231,47 @@ function completedTurn(seq: number): SessionEvent[] {
 }
 
 describe('session.create Agent preset identity', () => {
+  it('selects a project preset before publication and honors explicit choices without changing another draft', async () => {
+    const { ctx, cwd, remote, selections, presetOf } = await harness({ presets: ['standard', 'assistant'] })
+    const decided: (boolean | undefined)[] = []
+    ctx.on('session/foreground-preset', dir => dir === cwd ? 'assistant' : undefined)
+    ctx.on('agent/created', ({ agent }) => { decided.push(ctx.bail('session/foreground-preset-decided', agent)) })
+    const id = brandString<SessionId>('project')
+    expect(await remote.create({ sessionId: id, cwd })).toMatchObject({ ok: true, value: { agentPreset: 'assistant' } })
+    expect(ctx.bail('session/foreground-preset-decided', ctx.agents.get(id)!)).toBeUndefined()
+    const other = await remote.create({ sessionId: id, cwd, agentPreset: 'standard' })
+    expect(other).toMatchObject({ ok: true, value: { agentPreset: 'standard' } })
+    if (other.ok) expect(other.value.sessionId).not.toBe(id)
+    expect(presetOf(id)).toBe('assistant')
+    expect(selections).toEqual([])
+    expect(await remote.create({ cwd: join(cwd, 'elsewhere') })).toMatchObject({ ok: true, value: { agentPreset: 'standard' } })
+    expect(decided).toEqual([true, true, undefined])
+  })
+
+  it('looks for a matching workspace blank only when creating with the project default', async () => {
+    const id = brandString<SessionId>('compatible')
+    const { ctx, remote } = await harness({ presets: ['standard', 'assistant'], workspace: { members: [id], archived: [] } })
+    ctx.on('session/foreground-preset', () => 'assistant')
+    await remote.create({ sessionId: id, workspaceId: WORKSPACE })
+    expect(await remote.create({ workspaceId: WORKSPACE })).toMatchObject({ ok: true, value: { sessionId: id } })
+    const explicit = await remote.create({ workspaceId: WORKSPACE, agentPreset: 'assistant' })
+    expect(explicit).toMatchObject({ ok: true, value: { agentPreset: 'assistant' } })
+    if (explicit.ok) expect(explicit.value.sessionId).not.toBe(id)
+  })
+
+  it('rechecks the preset and blank state under the writer before restoring a matching project draft', async () => {
+    const { ctx, remote, cwd } = await harness({ presets: ['standard', 'assistant'], restoreOwnedData: true })
+    const id = brandString<SessionId>('cold-project')
+    const other = brandString<SessionId>('incompatible')
+    await storeSession(ctx, storedHeader(id, cwd, { agentPreset: 'assistant' }), [])
+    await storeSession(ctx, storedHeader(other, cwd, { agentPreset: 'standard' }), [])
+    ctx.on('session/foreground-preset', () => 'assistant')
+    const restored = await remote.create({ cwd, sessionId: id })
+    expect(restored).toMatchObject({ ok: true, value: { sessionId: id, agentPreset: 'assistant' } })
+    expect(await remote.create({ cwd, sessionId: other })).toMatchObject({ ok: true, value: { agentPreset: 'assistant' } })
+    expect(ctx.agents.get(other)).toBeUndefined()
+  })
+
   it('records the canonical spelling of the requested project directory', async () => {
     const { ctx, remote, cwd } = await harness({ presets: ['standard'] })
     await ctx.plugin(LocalFileSystem, { cwd })

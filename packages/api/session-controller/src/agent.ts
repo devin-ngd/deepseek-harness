@@ -14,6 +14,29 @@ import { SessionQueryError, type SessionObservation } from '@deepseek-ai/dsh-ses
 import { RemoteError, remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@deepseek-ai/dsh-typert-registry'
 
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /**
+     * Select a directory-specific foreground preset when a roster is available.
+     * @mode bail
+     * @param cwd - project directory requested by the caller.
+     * @returns the preset id, or undefined to defer to the next selector.
+     */
+    'session/foreground-preset'(cwd: string): string | undefined
+    /**
+     * Identify a blank Agent whose preset the controller has already chosen.
+     * @mode bail
+     * @param agent - Agent currently being published.
+     * @returns true during publication, or undefined outside it.
+     */
+    'session/foreground-preset-decided'(agent: Agent): true | undefined
+  }
+}
+
+function ordinary(header: Session['header']): boolean {
+  return header.origin === undefined && !header.isSeeded && header.parentSession === undefined
+}
+
 /** Cold Session identity absent from persistence. */
 export class ApiSessionNotFound extends Error {}
 
@@ -53,12 +76,17 @@ export class ApiSessionPresetConflict extends Error {
 /** A blank Session chosen for reuse started a turn before this Host acquired its writer. */
 class ApiSessionStartedSinceObserved extends Error {}
 
+/** An acquired blank lost its Workspace membership or changed preset before publication. */
+class ApiSessionPlacementChanged extends /* plain-error: Private rollback signal caught by the owning claim. */ Error {}
+
 /** Placement and Agent preset for one Session created for a new conversation. */
 export interface ApiSessionCreateRequest {
   /** Blank Session to reuse, or the identity of a new Session when none is stored under it. */
   readonly sessionId?: SessionId
   /** Directory the Session owns. */
   readonly cwd: string
+  /** Only Workspace creation may look for another matching blank. */
+  readonly workspace?: true
   /** Preset the Session runs; the configured default when omitted. */
   readonly agentPreset?: string
   /**
@@ -77,8 +105,14 @@ export interface ApiSessionCreated {
   readonly agentPreset: string | undefined
 }
 
+interface SessionClaim extends ApiSessionCreateRequest {
+  readonly project: boolean
+  readonly compose: () => Promise<ApiSessionComposition>
+}
+
 /** Resolved preset and pre-publication Agent setup for one create or resume. */
 interface ApiSessionComposition {
+  readonly project?: boolean
   readonly agentPreset?: string
   readonly setup: AgentSetup
 }
@@ -115,6 +149,7 @@ export function apiSessionSubagentOwnershipError(sessionId: SessionId): ApiSessi
 
 /** Owns every operation that may create, resume, or configure a Web Agent. */
 export class ApiSessionAgentController {
+  private readonly deciding = new WeakSet<Agent>()
   private readonly resumes = new Map<SessionId, Promise<Agent>>()
   private readonly claims = new Map<SessionId, Promise<void>>()
   private readonly imageAdmissionChains = new WeakMap<Agent, Promise<void>>()
@@ -127,6 +162,7 @@ export class ApiSessionAgentController {
    */
   initialize(): void {
     const ctx = this.ctx
+    ctx.on('session/foreground-preset-decided', agent => this.deciding.has(agent) ? true : undefined)
     ctx.typert.lookups.configure('agent', async (sessionId: SessionId) => {
       const found = await this.resolveAgent(sessionId)
       if ('error' in found) throw found.error
@@ -212,10 +248,10 @@ export class ApiSessionAgentController {
 
   /**
    * Create a Session for a new conversation, reusing the named blank Session
-   * while it is still reusable. A reused Session runs the requested preset, or
-   * the configured default when the request names none; the preset it recorded
-   * is not resolved, and a change is logged as `agent-preset/selected` before
-   * the Agent is published. A named Session that has started a turn, fails the
+   * while it is still reusable. Project defaults admit only ordinary blanks
+   * with the explicit or project preset. Elsewhere reuse selects the explicit
+   * or configured preset and logs a change before publication.
+   * A named Session that has started a turn, fails the
    * caller's placement rule, or is written by another owner stays unchanged,
    * and a new Session is created instead. Requests naming one identity run in
    * arrival order, including their preset resolution, and check the named
@@ -230,8 +266,35 @@ export class ApiSessionAgentController {
    */
   async createSession(request: ApiSessionCreateRequest): Promise<ApiSessionCreated> {
     const named = request.sessionId
-    if (named === undefined) return this.created(await this.createMinted(request.cwd, await this.composeAgent(request.agentPreset)))
-    return this.inOrder(named, async () => this.created(await this.claim(named, request)))
+    const project = this.ctx.get('agentPresets') === undefined
+      ? undefined : this.ctx.bail('session/foreground-preset', request.cwd)
+    const target = request.agentPreset ?? project
+    let pending: Promise<ApiSessionComposition> | undefined
+    const compose = () => pending ??= this.composeAgent(target).then(result => ({ ...result, project: project !== undefined }))
+    const claim: SessionClaim = {
+      ...request, project: project !== undefined, compose,
+      ...target === undefined ? {} : { agentPreset: target },
+    }
+    const mint = async () => this.created(await this.createMinted(request.cwd, await compose()))
+    const attempt = (id: SessionId) => this.inOrder(id, async () => {
+      const agent = await this.claim(id, claim, id !== named)
+      if (agent !== undefined) return this.created(agent)
+      return project === undefined ? mint() : undefined
+    })
+    if (named !== undefined) {
+      const result = await attempt(named)
+      if (result !== undefined) return result
+    }
+    if (project !== undefined && request.workspace && request.agentPreset === undefined) {
+      const { items } = await this.ctx.sessionController.list({}, new AbortController().signal)
+      for (const item of items) {
+        const id = item.sessionId
+        if (!item.blank || id === named || item.cwd !== request.cwd || !request.reusable(id)) continue
+        const result = await attempt(id)
+        if (result !== undefined) return result
+      }
+    }
+    return mint()
   }
 
   /**
@@ -307,16 +370,35 @@ export class ApiSessionAgentController {
     if (hasApiSessionSubagentOwner({ header: observation.header })) {
       throw new ApiSessionSubagentOwnership(sessionId)
     }
-    const composition = await this.composeAgent(this.presetForObservation(observation))
+    const recorded = this.presetForObservation(observation)
+    const composition = await this.composeAgent(recorded)
     const published = this.ctx.sessions.get(sessionId)
     if (published !== undefined && hasApiSessionSubagentOwner(published)) {
       throw new ApiSessionSubagentOwnership(sessionId)
     }
-    return (await this.ctx.agents.resume({
-      resumeSessionId: sessionId,
-      agentOptions: this.agentOptions(),
-      setup: composition.setup,
-    })).agent
+    const project = recorded !== undefined && composition.agentPreset !== undefined
+      && ordinary(observation.header) && !sessionId.startsWith('dsh-worker-')
+      && this.ctx.bail('session/foreground-preset', observation.header.cwd) !== undefined
+    return this.publish({ ...composition, project }, setup => this.ctx.agents.resume({
+      resumeSessionId: sessionId, agentOptions: this.agentOptions(), setup,
+    }))
+  }
+
+  private async publish(composition: ApiSessionComposition, start: (setup: AgentSetup) => Promise<{ agent: Agent }>): Promise<Agent> {
+    if (!composition.project) return (await start(composition.setup)).agent
+    let marked: Agent | undefined
+    try {
+      return (await start((ctx, agent) => {
+        if (ordinary(agent.session.header) && this.isBlank(agent.session)
+          && this.ctx.bail('session/foreground-preset-decided', agent) !== true) {
+          marked = agent
+          this.deciding.add(agent)
+        }
+        return composition.setup(ctx, agent)
+      })).agent
+    } finally {
+      if (marked !== undefined) this.deciding.delete(marked)
+    }
   }
 
   private async inOrder<Value>(sessionId: SessionId, operation: () => Promise<Value>): Promise<Value> {
@@ -330,55 +412,92 @@ export class ApiSessionAgentController {
     }
   }
 
-  /** @returns the reused Session, a new Session under `sessionId` when none is stored, or a new Session under a minted identity. */
-  private async claim(sessionId: SessionId, request: ApiSessionCreateRequest): Promise<Agent> {
+  /** An alternative may be reused, but a stale list entry must never create a Session. */
+  private async claim(sessionId: SessionId, request: SessionClaim, alternative: boolean): Promise<Agent | undefined> {
     const attached = this.ctx.sessions.get(sessionId)
     const live = this.ctx.agents.get(sessionId)
     if (attached !== undefined && hasApiSessionSubagentOwner(attached)) {
+      if (alternative) return undefined
       throw new ApiSessionSubagentOwnership(sessionId)
     }
     if (live !== undefined) {
       if (!await this.namesDirectory(live.session.header.cwd, request.cwd)) {
+        if (alternative) return undefined
         throw new ApiSessionCwdConflict(live.id, request.cwd, live.session.header.cwd)
       }
-      const composition = await this.composeAgent(request.agentPreset)
-      return await this.reuseLive(live, request, composition) ?? this.createMinted(request.cwd, composition)
+      return this.reuseLive(live, request, await request.compose())
     }
     let observation: SessionObservation
     try {
       observation = await this.ctx.sessionQuery.observeSession(sessionId)
     } catch (error: unknown) {
       if (!(error instanceof SessionQueryError) || error.code !== 'SESSION_QUERY_SESSION_NOT_FOUND') throw error
-      return this.createAgent(sessionId, request.cwd, await this.composeAgent(request.agentPreset))
+      if (alternative) return undefined
+      return this.createAgent(sessionId, request.cwd, await request.compose())
     }
     let reusable: boolean
     {
       using observed = observation
       if (hasApiSessionSubagentOwner({ header: observed.header })) {
+        if (alternative) return undefined
         throw new ApiSessionSubagentOwnership(sessionId)
       }
       if (!await this.namesDirectory(observed.header.cwd, request.cwd)) {
+        if (alternative) return undefined
         throw new ApiSessionCwdConflict(sessionId, request.cwd, observed.header.cwd)
       }
+      if (request.project && (!ordinary(observed.header) || this.presetForObservation(observed) !== request.agentPreset)) return undefined
       // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
       reusable = request.reusable(sessionId) && !observed.events.some(event => event.type === 'turn/start')
     }
-    const composition = await this.composeAgent(request.agentPreset)
-    if (!reusable) return this.createMinted(request.cwd, composition)
+    const composition = await request.compose()
+    if (!reusable) return undefined
     this.assertPresetApplicable(sessionId, request.agentPreset)
     try {
+      if (request.project) return await this.resumeProjectBlank(sessionId, request, composition)
       return (await this.ctx.agents.resume({
         resumeSessionId: sessionId,
         agentOptions: this.agentOptions(),
         setup: this.reuseSetup(composition),
       })).agent
     } catch (error: unknown) {
-      if (error instanceof ApiSessionStartedSinceObserved) return this.createMinted(request.cwd, composition)
+      if (error instanceof ApiSessionStartedSinceObserved || error instanceof ApiSessionPlacementChanged) return undefined
       if (!(error instanceof Error) || error.name !== 'SessionAlreadyOwnedError') throw error
       // Another resume in this process may hold the writer for the Agent it published.
       return this.ctx.agents.get(sessionId) === undefined
-        ? this.createMinted(request.cwd, composition)
-        : this.claim(sessionId, request)
+        ? undefined
+        : this.claim(sessionId, request, alternative)
+    }
+  }
+
+  /** Check the owned data before the normal restore path can append a resume marker. */
+  private async resumeProjectBlank(id: SessionId, request: SessionClaim, composition: ApiSessionComposition): Promise<Agent | undefined> {
+    const data = await this.ctx.sessionData.open(id, { mode: 'write' })
+    let transferred = false
+    try {
+      if (!ordinary(data.header) || !await this.namesDirectory(data.header.cwd, request.cwd)) return undefined
+      if ((await data.readEvents()).some(event => event.type === 'turn/start')) return undefined
+      const state = this.ctx.sessionProjections.getProjections(data, ['agentPreset'])
+      if (state.error !== undefined) {
+        if (state.error instanceof Error) throw state.error
+        throw new RemoteError('gateway/internal', 'Session preset projection failed', {})
+      }
+      if (state.values.agentPreset !== request.agentPreset || !request.reusable(id)) return undefined
+      const agentOptions = this.agentOptions()
+      transferred = true
+      return await this.publish(composition, setup => this.ctx.agents.createFromData(data, {
+        mode: 'restore', agentOptions,
+        setup: async (ctx, agent) => {
+          const commit = await setup(ctx, agent)
+          return { commit: () => {
+            if (!this.isBlank(agent.session)) throw new ApiSessionStartedSinceObserved()
+            if (!request.reusable(id) || !this.matchesProject(agent.session, request)) throw new ApiSessionPlacementChanged()
+            commit?.commit()
+          } }
+        },
+      }))
+    } finally {
+      if (!transferred) await data.close()
     }
   }
 
@@ -393,6 +512,7 @@ export class ApiSessionAgentController {
     const current = this.presetForSession(live.session)
     const presets = this.ctx.get('agentPresets')
     const target = composition.agentPreset
+    if (composition.project && !this.matchesProject(live.session, request)) return undefined
     if (presets === undefined || target === undefined || target === current) return live
     try {
       await presets.select(live, target)
@@ -401,6 +521,10 @@ export class ApiSessionAgentController {
       return undefined
     }
     return live
+  }
+
+  private matchesProject(session: Session, request: ApiSessionCreateRequest): boolean {
+    return ordinary(session.header) && this.presetForSession(session) === request.agentPreset
   }
 
   /** Setup that re-checks blankness under the acquired writer, then records a preset change before publication. */
@@ -442,15 +566,16 @@ export class ApiSessionAgentController {
     } catch (error: unknown) {
       throw new Error(`failed to ensure project directory "${cwd}": ${String(error)}`, { cause: error })
     }
-    return (await this.ctx.agents.create({
+    const directory = await this.canonical(cwd)
+    return this.publish(composition, setup => this.ctx.agents.create({
       sessionId,
       agentOptions: this.agentOptions(),
       meta: {
-        cwd: await this.canonical(cwd),
+        cwd: directory,
         ...(composition.agentPreset === undefined ? {} : { agentPreset: composition.agentPreset }),
       },
-      setup: composition.setup,
-    })).agent
+      setup,
+    }))
   }
 
   /** The canonical spelling of a project directory, which new headers record; see SessionHeader.cwd. */

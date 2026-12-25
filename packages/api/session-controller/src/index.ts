@@ -91,6 +91,7 @@ export class SessionController extends TypertRemoteService {
     'llm',
     'remoteAccess',
     'sessions',
+    'sessionData',
     'sessionProjections',
     'sessionQuery',
     'typert',
