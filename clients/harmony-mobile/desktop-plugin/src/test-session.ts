@@ -6,7 +6,7 @@ import type {} from '@deepseek-ai/dsh-commands'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-tools'
 import { NativeToolExecutor } from '@deepseek-ai/dsh-tool-executor-native'
-import { LlmAdapter, HarnessError, OfflineReplayCounter, ToolCallId, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
+import { LlmAdapter, LlmError, HarnessError, OfflineReplayCounter, ToolCallId, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { z } from 'zod'
 import { randomUUID } from 'node:crypto'
 import { id, type SessionId } from '../../src/protocol.ts'
@@ -35,11 +35,12 @@ class TestRun {
   closed = false
   readonly deadline: number
   constructor(readonly agent: Agent, readonly policy: Settings) { this.deadline = Date.now() + policy.ttlMs }
-  check(): void { if (this.closed || Date.now() >= this.deadline) throw new MobileTestError('closed') }
+  check(): void { if (this.closed || Date.now() >= this.deadline) throw LlmError.fromFailure(new MobileTestError('closed')) }
   guard(options: GenerateOptions<string>): void {
     this.check()
     if (options.sessionId !== this.agent.id || options.provider !== this.policy.provider || options.model !== this.policy.model || options.purpose !== undefined) throw new MobileTestError('scope')
-    if (this.calls >= this.policy.responseLimit) throw new MobileTestError('exhausted')
+    if (!options.tools?.some(tool => tool.name === 'rich_inline_complete')) throw LlmError.fromFailure(new MobileTestError('rich-disabled'))
+    if (this.calls >= this.policy.responseLimit) throw LlmError.fromFailure(new MobileTestError('exhausted'))
     if (options.messages.some(message => message.content.some(block => block.type === 'image' || block.type === 'file'))) throw new MobileTestError('scope')
   }
   chunks(options: GenerateOptions<string>): StreamChunk[] {
@@ -59,11 +60,10 @@ class TestRun {
     const agent = this.agent, policy = this.policy
     // These refusals belong to the Agent lifetime. Removing the test entry closes them; it never exposes the Agent's original live route.
     agent.ctx.on('agent/pre-step', async (_payload, next) => { this.check(); return next() }, { prepend: true })
-    agent.model.select({ provider: policy.provider, model: policy.model })
     agent.ctx.on('agent/request', async (_payload, next) => {
       const request = await next()
       this.check()
-      if (this.calls >= policy.responseLimit) throw new MobileTestError('exhausted')
+      if (this.calls >= policy.responseLimit) throw LlmError.fromFailure(new MobileTestError('exhausted'))
       return { ...request, maxTokens: policy.maxTokens }
     }, { prepend: true })
     agent.ctx.tools.restrict({ allow: ['rich_inline_complete'] })
@@ -106,23 +106,34 @@ export async function apply(ctx: Context, request: unknown = { enabled: false })
     const removePreset = await inner.agentPresets.register({ id: policy.presetId, name: policy.presetName, description: 'One new Session; finite synthetic responses; no real model or host tools.', plugins: [] })
     inner.effect(() => removePreset)
     const fresh = new WeakSet<Agent>()
-    const bind = (agent: Agent): void => {
+    const bind = (agent: Agent, source: 'creation' | 'selection'): void => {
       if (adapter.run?.agent === agent) return
       const used = agent.session.snapshotEvents().some(event => event.type === 'turn/start' || event.type === 'user/message' || event.type === 'request/header' || event.type === 'model/selection' || event.type === 'agent/inbox/spliced' && event.data.inserted.length > 0)
       const run = new TestRun(agent, policy)
       if (adapter.run !== undefined || !fresh.has(agent) || used || agent.session.header.origin === 'subagent') { run.closed = true; run.install(); throw new MobileTestError('session-used') }
       try { run.install() } catch (error) { run.closed = true; throw error }
       adapter.run = run
+      const selectModel = (): void => agent.model.select({ provider: policy.provider, model: policy.model })
+      if (source === 'creation') return selectModel()
+      // The preset event is still being published. Reserve the Session and install guards
+      // synchronously, then append the model selection outside that publication.
+      queueMicrotask(() => {
+        if (run.closed || inner.agents.get(agent.id) !== agent) return
+        try { selectModel() } catch (error) {
+          run.closed = true
+          inner.logger.warn('Mobile link test model selection failed', error)
+        }
+      })
     }
     inner.on('agent/created', ({ agent, source }) => {
       if (source === 'startup') fresh.add(agent)
-      if (inner.agentPresets.composedPreset(agent.ctx) === policy.presetId) bind(agent)
+      if (inner.agentPresets.composedPreset(agent.ctx) === policy.presetId) bind(agent, 'creation')
       return undefined
     }, { prepend: true })
     inner.on('agent-preset/selected', (sessionId, selected) => {
       const agent = inner.agents.get(sessionId)
       if (agent === undefined) return
-      if (selected === policy.presetId) bind(agent)
+      if (selected === policy.presetId) bind(agent, 'selection')
       else if (adapter.run?.agent === agent) { adapter.run.closed = true; agent.cancel({ kind: 'hook', reason: 'The synthetic test preset was deselected; this test Session remains blocked.' }) }
     })
     inner.on('llm/stream', (options, next) => {
