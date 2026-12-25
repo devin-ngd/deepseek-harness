@@ -1867,6 +1867,44 @@ Types: [Scoped](scope.md)
 
 Source: [`packages/core/session/src/index.ts`](../../packages/core/session/src/index.ts)
 
+<a id="sessionforeground-preset--bail"></a>
+
+#### `session/foreground-preset` — bail
+
+Select a directory-specific foreground preset when a roster is available.
+
+```ts cordis-catalog
+/**
+ * Select a directory-specific foreground preset when a roster is available.
+ * @mode bail
+ * @param cwd - project directory requested by the caller.
+ * @returns the preset id, or undefined to defer to the next selector.
+ */
+'session/foreground-preset'(cwd: string): string | undefined
+```
+
+Source: [`packages/api/session-controller/src/agent.ts`](../../packages/api/session-controller/src/agent.ts)
+
+<a id="sessionforeground-preset-decided--bail"></a>
+
+#### `session/foreground-preset-decided` — bail
+
+Identify a blank Agent whose preset the controller has already chosen.
+
+```ts cordis-catalog
+/**
+ * Identify a blank Agent whose preset the controller has already chosen.
+ * @mode bail
+ * @param agent - Agent currently being published.
+ * @returns true during publication, or undefined outside it.
+ */
+'session/foreground-preset-decided'(agent: Agent): true | undefined
+```
+
+Types: [Agent](core.md)
+
+Source: [`packages/api/session-controller/src/agent.ts`](../../packages/api/session-controller/src/agent.ts)
+
 <a id="timeline-events"></a>
 
 ### `timeline/*` events

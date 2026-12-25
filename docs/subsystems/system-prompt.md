@@ -168,6 +168,15 @@ getContextOrder(name: PromptContextOrderName): number
 context(context: PromptContext): () => void
 
 /**
+ * Contribute a temporary reminder to foreground owner requests. Providers
+ * must read current inputs synchronously and may run again on each retry.
+ * Suppression applies even to entries marked required.
+ * @param context - contribution scoped separately from logged runtime facts.
+ * @returns the registration disposer.
+ */
+requestContext(context: PromptContext): () => void
+
+/**
  * Suppress optional dynamic runtime-context contributions in the calling
  * context's scope without changing the services that own or enforce those
  * facts. Multiple suppressors remain independently disposable.
@@ -193,6 +202,14 @@ tools(provider: (context: AssembleContext) => ToolProviderResult): () => void
  * @returns the exact Cordis effect disposer.
  */
 variable(name: string, provider: (context: AssembleContext) => string | undefined): () => void
+
+/**
+ * Resolve temporary reminders without changing the logged assembly.
+ * @param assembly - accepted prompt with the step's interpolation variables.
+ * @param context - live Agent and turn at dispatch.
+ * @returns sections for this attempt only.
+ */
+requestSections(assembly: PromptAssembly, context: AssembleContext): ContextSnapshotSection[]
 
 /**
  * Refresh accepted registered runtime facts for request admission. Contexts
