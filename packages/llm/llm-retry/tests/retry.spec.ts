@@ -846,7 +846,7 @@ describe('provider-routed retry policy', () => {
     agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
     const firstEvent = await first
     expect(firstEvent.data.policyKey)
-      .toBe('["normal",2,["EMPTY_RESPONSE","RATE_LIMIT","SERVER","TIMEOUT","TRANSPORT"],1,1,0,["TRANSPORT"]]')
+      .toBe('["normal",2,["EMPTY_RESPONSE","INVALID_TOOL_ARGUMENTS","RATE_LIMIT","SERVER","TIMEOUT","TRANSPORT"],1,1,0,["TRANSPORT"]]')
 
     for (let retry = 2; retry <= 4; retry += 1) {
       const scheduled = waitForRetry(context, agent, retry)
