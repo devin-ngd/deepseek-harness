@@ -33,11 +33,13 @@ The [normal-profile product entry](docs/normal-product-entry.md) supports local 
 
 ArkUI owns selection, input, task state and cancellation. The native owner supplies lifecycle, storage, existing HUKS identity and NetworkKit/CryptoArchitectureKit ports. Shared TypeScript handles control, E2E, device proof, receipts and rich state; desktop Session/Rich services execute tasks. See [architecture](docs/design.md), [real services](docs/real-services.md), [native platform](docs/native-platform.md) and [protected storage](docs/phase52-protected-world.md).
 
-Native chat shows the final text or mounted rich result by default. The rich result fills the available height between the fixed header and conversation controls. Scroll within the result to read longer content. Open the process disclosure to read the intermediate messages, including prose next to a Rich marker. Pull down at the top to load earlier messages. See [device qualification](docs/workspace-review.md#当前日常部署与真机边界).
+Native chat shows the execution process while the turn runs. When the turn ends, the process folds and the final text or mounted rich result appears in its turn. The rich result fills the available height between the fixed header and conversation controls and scrolls independently. A new turn folds earlier messages. Pull down at the top to restore them, then pull again to load earlier pages. See [device qualification](docs/workspace-review.md#当前日常部署与真机边界).
 
-In rendezvous mode, the phone uses local discovery, signed desktop address publication, and the saved pairing to connect. Each data connection requires a fresh encrypted handshake. See the [desktop setup](desktop-plugin/README.md) for WLAN and Tailnet route order, retry behavior, and desktop and relay requirements.
+In rendezvous mode, the phone uses local discovery, signed desktop address publication, and the saved pairing to connect. Each data connection requires a fresh encrypted handshake. See the [desktop setup](desktop-plugin/README.md) for WLAN probing and paired relay fallback, retry behavior, and desktop and relay requirements.
 
 All client writes stay here. `source.json` is a read-only dependency locator. Preserve installed DSH, unrelated repository changes, old HAPs, manifests, public generations and receipts. Use existing dependencies and the approved API26 toolchain; new candidates remain separate from the frozen phase69 package.
+
+If the historical checkout in `projection-source.json` is missing, the pinned revision can use the three mobile interpreters in `scripts/retained-projections/`. The build checks their SHA-256 digests and the shared source files, then uses the current guest SDK. A partial checkout or changed input stops the build.
 
 ## Offline checks
 
@@ -67,6 +69,8 @@ Native compilation, SDK substitutes, browser fixtures and physical-device behavi
 The [local log self-check](docs/local-log-selfcheck-rc2.15.md) provides a fixed native logging probe; physical collection is qualified separately from compilation.
 
 Native shared JavaScript imports the SDK text codecs and URL parser explicitly. The [standard-plugin review](docs/workspace-review.md) records the separate emulator application, installed-runtime replay, native encrypted carrier and their remaining qualification limits.
+
+The native chat groups text fragments received within a display refresh interval. Durable events, including turn completion, update the conversation immediately.
 
 Foreground restoration waits for cleanup of the previous workspace and connection. The native page keeps its last successfully opened Session in memory and restores it if the same verified binding still admits the Session in the new directory. Access to the workspace on a replacement encrypted connection requires a fresh desktop grant.
 

@@ -24,13 +24,21 @@ DSH 0.3.0-rc.1 通过 `modelController.catalog()` 提供模型目录。手机仍
 
 rc2.30 的 `/device` 组件默认使用 `connectionMode: paired`，自动等待已配对手机，掉线后重试。`connectionMode: window` 保留显式临时窗口流程。双端和中继的一次更新见[已配对自动连接](../docs/paired-connection-rc2.30.md)，原双端及常驻中继已更新，手机自动连接及真实会话列表已核验。下列版本记录为历史。
 
-要让已配对手机同时使用局域网和中继，在桌面 `/device` 条目保留原 `wss` 配置并加入 `lan: { port: 17847 }`。用 `node scripts/prepare-device-native.mjs --version <version> --lan-port 17847` 准备配套手机候选。原位升级时用 `--version-code <code>` 指定递增的应用版本号。手机在 Wi-Fi 下用 UDP 发现电脑的当前地址，再在相同端口连接 WebSocket。广播受限时可用同网段的 `--lan-address` 地址提示。发现与 WebSocket 升级合计最多等待 1.5 秒。超时、电脑不可达或使用蜂窝网络时，手机连接配对记录指定的中继。
+要让已配对手机同时使用局域网和中继，在桌面 `/device` 条目保留原 `wss` 配置并加入 `lan: { port: 17847 }`。用 `node scripts/prepare-device-native.mjs --version <version> --lan-port 17847` 准备配套手机候选。原位升级时用 `--version-code <code>` 指定递增的应用版本号。手机在 Wi-Fi 下用 UDP 发现电脑的当前地址，再在相同端口连接 WebSocket。广播受限时可用同网段的 `--lan-address` 地址提示。发现与 WebSocket 升级默认合计最多等待 1.5 秒，可用 `--lan-probe-ms` 调整。超时、电脑不可达或使用蜂窝网络时，手机连接配对记录指定的中继。
 
 首条完成公钥校验和加密握手的通道接管连接。桌面关闭另一条候选通道，验证设备证明后签发票据。两条路径复用原绑定，其签名中的 audience 必须与 `wss.host` 一致。桌面保留 Tailnet 入站限制以兼容旧手机。
 
-要使用签名地址发布，设置 `lan.rendezvous: {}` 或指定 `lan.rendezvous.wlanInterface`，准备手机候选时传入 `--lan-port 17847 --rendezvous`。桌面依次检查首选网卡、有线网卡和无线网卡。手机可在同一探测时限内尝试已发布的同网段地址或签名 WLAN 反连。此模式默认每 30 秒重连，可用 `--reconnect-ms` 调整。
+要使用签名地址发布，设置 `lan.rendezvous: {}` 或指定 `lan.rendezvous.wlanInterface`，准备手机候选时传入 `--lan-port 17847 --rendezvous`。桌面依次检查首选网卡、有线网卡和无线网卡。本地发现未连通时，手机通过中继取得已配对桌面的私网 IPv4 地址，验证签名后在 Wi-Fi 下尝试连接配置的端口，支持路由可达的不同子网。直连成功后，加密会话数据走直连。正向连接和反连均未在时限内建立时，手机通过配对中继传输数据。此模式默认每 30 秒重连，可用 `--reconnect-ms` 调整。
 
-较慢的连接可以在构建手机包时用 `--request-timeout-ms` 延长请求等待时间，用 `--catalog-refresh-ms` 降低会话目录的刷新频率。请求超时默认 10000 毫秒，刷新间隔默认 5000 毫秒。选项对该手机包的所有连接生效，包括局域网。
+启用签名地址发布时，广播发现使用探测时限的十二分之一，每次正向升级最多用六分之一。启用中继探活后，手机通过 Wi-Fi 检查选定的局域网端口，关闭探测连接后才打开 WebSocket。首次反向连接失败时，手机等待探测时限的九分之一并复核 Wi-Fi 网络和地址。两者都未变时，可在原时限内再试一次签名地址和新的反向连接。
+
+手机在前台启用自动连接时，按重连间隔检查 Wi-Fi 变化。网络变化后先释放旧通道，再在下一轮尝试连接。手动断开会停止检查。可用 `--relay-upgrade-ms` 分别限制中继控制通道和数据通道打开 WebSocket 的等待时间。可用 `--relay-first-frame-ms` 限制各中继通道打开后等待首帧的时间。两项默认均不单独限时，握手总时限仍然生效。启用网络检测时，从 Wi-Fi 切到蜂窝默认先等 5 个重连周期。连接失败后依次等待 3、6、12 个周期，此后每次等待 24 个周期。设置 `--relay-attempt-ms` 后，首次等待缩短到 4 个周期，蜂窝拨号失败后按两次 WebSocket 拨号开始时间的最短间隔重试。仅当默认网络为纯蜂窝、未设置代理且配对域名只解析到一个 IPv4 地址时，手机先尝试连接 TCP 443 端口，不发送应用数据。连接超时为一个重连周期，最长 1.2 秒。连续 5 次未通后，下一轮直接交给系统 WebSocket 客户端尝试。端口可达后仍需验证 TLS 证书和对端身份。选择间隔时应计入控制和数据两个通道的升级额度。检测到新的 Wi-Fi 时清除等待。仅当手机定期请求会话目录时，才设置 `lan.peerIdleMs` 回收长期未收到手机请求的直连或中继通道。时限需覆盖刷新间隔、请求超时和网络延迟。未设置时，桌面不按空闲时间断开连接。
+
+先升级桌面插件。启用配对签名地址发布时，手机可设置 `--relay-heartbeat-ms 1000`，桌面设置 `lan.relayHeartbeatTimeoutMs: 8000`。手机取得连接凭据后才通过中继发送加密探活。桌面收到首个探活后才启用较短的空闲时限，收到已认证数据时续期。旧手机沿用原空闲时限，网络延迟过大可能触发重连。
+
+设置 `lan.pingIntervalMs` 后，桌面仅对手机主动建立的局域网 WebSocket 定期发送 ping。手机升级到 rc2.118 或更高版本后，可用 `lan.reversePingIntervalMs` 单独启用反向 TCP 探活。旧版手机应保持此项未设置。到下个周期仍未收到匹配的 pong 时，桌面释放该连接。周期设为 2000 毫秒时，通常需要 2～4 秒发现断线。响应延迟也可能触发重连。
+
+较慢的连接可以在构建手机包时用 `--request-timeout-ms` 延长请求等待时间，用 `--catalog-refresh-ms` 降低会话目录的刷新频率。请求超时默认 10000 毫秒，刷新间隔默认 5000 毫秒。选项对该手机包的所有连接生效，包括局域网。每次目录请求都附带手机上次收到的目录摘要。会话和项目列表未变时，支持目录复用的桌面只返回摘要，不再发送完整目录。旧版桌面会拒绝首个带摘要的请求，手机在该连接的剩余时间改发原格式请求。在发送加密探活的中继连接上，每次刷新发现目录未变，间隔就加倍，上限为 `--catalog-idle-refresh-ms`，默认取 30000 毫秒与刷新间隔中的较大值。目录变化、手动刷新、会话操作或重新连接后恢复原刷新间隔。局域网连接和未发送探活的连接保持原刷新间隔，因为桌面靠这些目录请求为 `lan.peerIdleMs` 续期。
 
 要启用原生聊天分页，在桌面设置 `historyPage: { openingMaxMessages: 3, maxMessages: 50, targetBytes: 524288, turnWindow: { minMessages: 10, minTurns: 1 } }`，并在准备配套手机包时加上 `--paged-history`。首屏保持较小；每页旧消息尽量包含至少一个完整的更早对话轮，内容较短时可包含多轮。消息数和字节数限制可能拆分较长的对话轮；页面超过目标大小时，桌面会在现有硬上限内减少消息数后重试。滚到会话顶部后下拉一次，读取一页旧消息。
 
@@ -51,6 +59,8 @@ rc2.30 的 `/device` 组件默认使用 `connectionMode: paired`，自动等待�
 新增的 `@deepseek-ai/dsh-experimental-harmony-mobile/product` Cordis 入口绑定当前 Profile 中一个明确且已存在的 `sessionId`。`profileId` 必须等于 dsh 启动器的 `profileContext.name`。它使用该 Profile 的 SessionController、Agent、选模、工具、rich-inline 和审批应答器。禁用时不创建 Context、Session、模型提供方或配对授权，也不导入回放夹具。启用时，缺少或不存在的 Session 会在打开准入日志前被拒绝；元数据和每项操作都取设备授权与配置的 Profile、Session 的交集。省略 `sessionId` 时，通用包入口保留原来的授权范围行为。
 
 同一入口还导出仅本地可用的 `createPairing` 和既有 `DesktopIdentitySigner`。本地所有者提供已选定的受保护签名器、配对限制和相同产品选项；`createPairing` 检查启动器 Profile 并查看持久化 Session，不恢复 Agent。返回的原有 `DesktopFirstUse` 发出单 Session 的签名要约、验证手机证明，并使用原有授权流程。显式确认后，`install` 提供现有设备/中继所有者，`productOptions(authority, journalMode)` 从已提交授权推导激活配置。这些库方法都不是 Remote 导出。桌面冷启动仍会拒绝存储的授权，直至本地确认；续期保留精确 Profile/Session，并要求原有过期历史和撤销标记。
+
+配对命令等待 Host 的 `sessionQuery` 服务就绪后才注册。配对方在准备邀请前通过该服务读取所选会话。
 
 默认禁用的 `/pairing` 入口在现有 Host 中注册可发现的 `/harmony-pair` 命令。[未应用的设置示例](pairing.enabled.example.json)提供公开部署限制。在选定的真实根会话中，`status` 报告当前 Profile/Session；`start <phone public identity JSON>` 在签名前请求本地审批，`confirm <signed phone reply JSON>` 使用原有授权问题。结果包含手机公开记录和中继配对字段。只有另行确认的 `connect` 才会在手机和获批中继就绪后启动出站传输；`stop` 撤销桌面授权并关闭其拥有的服务。`identity-create` 需要显式批准，且拒绝已有别名。这些命令不会创建另一运行时、调用模型或授权远程设备自行配对。加载该入口不会激活已保存授权。
 
