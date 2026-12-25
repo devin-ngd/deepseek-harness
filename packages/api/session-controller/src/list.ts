@@ -51,6 +51,11 @@ export function truncateUnicodeCodePoints(value: string, maximum: number): strin
   return value
 }
 
+/** Persisted headers can come from an earlier writer. */
+function currentVersion(header: { readonly version: number }): boolean {
+  return header.version === SESSION_FORMAT_VERSION
+}
+
 /** Owns list projection registration, bounded cold summaries, and authorized search. */
 export class ApiSessionList {
   /**
@@ -132,7 +137,8 @@ export class ApiSessionList {
     }
     for (const record of cold) {
       signal?.throwIfAborted()
-      items.push(await this.summarizeCold(record, signal))
+      const summary = this.summarizeCold(record, signal)
+      items.push(summary instanceof Promise ? await summary : summary)
       if (performance.now() >= yieldDeadline) {
         await scheduler.yield()
         signal?.throwIfAborted()
@@ -146,11 +152,11 @@ export class ApiSessionList {
 
   private async readColdMetadata(header: SessionHeader, signal?: AbortSignal): Promise<SessionListMetadata | undefined> {
     const persistence = this.ctx.get('sessionPersistence')
-    if (persistence === undefined || header.version !== SESSION_FORMAT_VERSION) return undefined
+    if (persistence === undefined || !currentVersion(header)) return undefined
     const options = signal === undefined ? {} : { signal }
     try {
       await using handle = await persistence.open(header.id, 'read', options)
-      if (handle.header.version !== header.version || handle.header.createdAt !== header.createdAt) return undefined
+      if (!currentVersion(handle.header) || handle.header.createdAt !== header.createdAt) return undefined
       const { events } = await handle.read(0, SESSION_COLD_RECOMPUTE_EVENT_LIMIT + 1, options)
       if (events.length > SESSION_COLD_RECOMPUTE_EVENT_LIMIT) return undefined
       return events.reduce<SessionListMetadata>(applySessionListMetadata, { blank: true, lastPromptAt: null })
@@ -161,13 +167,10 @@ export class ApiSessionList {
     }
   }
 
-  private async summarizeCold({ header, formatStatus }: SessionRecord, signal?: AbortSignal): Promise<SessionSummary> {
+  private summarizeCold({ header, formatStatus }: SessionRecord, signal?: AbortSignal): SessionSummary | Promise<SessionSummary> {
     const projections = this.projectionsFor(header, undefined)
     // Keep the cache watermark independent of an unsequenced metadata read.
-    const metadata = projections?.values.sessionListMetadata
-      ?? (formatStatus === 'migration-required' || header.origin === 'subagent' || header.origin === 'side'
-        ? undefined : await this.readColdMetadata(header, signal))
-    return {
+    const summary = (metadata: SessionListMetadata | undefined): SessionSummary => ({
       sessionId: header.id,
       updatedAt: updatedAt(header, metadata),
       agentAvailable: false,
@@ -177,7 +180,12 @@ export class ApiSessionList {
       blank: metadata?.blank ?? false,
       ...listFields(header),
       ...(projections === undefined ? {} : { projections }),
+    })
+    const cached = projections?.values.sessionListMetadata
+    if (cached != null || formatStatus === 'migration-required' || header.origin === 'subagent' || header.origin === 'side') {
+      return summary(cached ?? undefined)
     }
+    return this.readColdMetadata(header, signal).then(summary)
   }
 
   /**
