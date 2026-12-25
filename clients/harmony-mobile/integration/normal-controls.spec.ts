@@ -4,7 +4,6 @@ import { it, expect, vi } from 'vitest'
 import { readFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import Presets from '@deepseek-ai/dsh-agent-preset-registry'
-import Gateway from '@deepseek-ai/dsh-api-gateway'
 import { LlmAdapter, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { z } from 'zod'
 import { authoredBlockId } from '../../../packages/experimental/rich-inline/src/shared/authored.ts'
@@ -32,7 +31,7 @@ async function setup(label: string, previous?: string, richDisabled = false) {
   const config = (await readFile(new URL('./cordis.yml', import.meta.url), 'utf8')).replace('provider: rich-inline-replay', 'provider: sentinel').replace('model: rich-inline-fixed', 'model: sentinel').replace('activePresets: []', richDisabled ? 'activePresets: [standard]' : 'activePresets: []')
   const ctx = await loadProfileServices(world, config)
   ctx.provide('profileContext', { name: 'normal-controls', dir: world, patchPath: join(world, 'patch.yml'), cwd: world, installAnchor: world, home: world, startedBundles: [], overlays: [], telemetryDisabledEnv: undefined })
-  await ctx.plugin(Presets, { default: 'standard' }); await ctx.agentPresets.register({ id: 'standard', plugins: [] }); await ctx.plugin(Gateway)
+  await ctx.plugin(Presets, { default: 'standard' }); await ctx.agentPresets.register({ id: 'standard', plugins: [] })
   const sentinel = new Sentinel(); ctx.effect(() => ctx.llm.registerAdapter(['sentinel'], sentinel))
   let request = 0
   const send = (target: typeof sessionId, text: string) => ctx.sessionController.prompt({ sessionId: target, requestId: id<'session-request-id'>('sentinel-' + ++request), mode: 'queue', content: [{ type: 'text', text }] }, new AbortController().signal)
