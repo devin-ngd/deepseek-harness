@@ -8,9 +8,12 @@ const project = resolve('.'), root = JSON.parse(await readFile('source.json', 'u
 const names = ['src/native-device-product.ts', 'src/mobile-device-product.ts', 'desktop-plugin/src/device-binding-command.ts', 'standalone-relay/src/first-use.ts', 'standalone-relay/src/prepare-public-config.ts', 'standalone-relay/src/application.ts', 'integration/device-binding.spec.ts', 'integration/connection-lifetime.spec.ts', 'integration/endpoint-timers.spec.ts']
 const path = await projectionTsconfig(project, root), raw = ts.readConfigFile(path, ts.sys.readFile)
 if (raw.error) throw new Error(ts.flattenDiagnosticMessageText(raw.error.messageText, '\n'))
+// The desktop and relay consume the full Host Session API retained under the surface alias.
+raw.config.compilerOptions.paths['@deepseek-ai/dsh-session'] = raw.config.compilerOptions.paths['@deepseek-ai/dsh-session/surface']
 // Match the existing product check: consume the vendor projects' declared build
 // outputs instead of compiling their independent source projects as client roots.
 raw.config.references = ['cordis', 'cosmokit', 'schemastery', 'loader', 'include', 'group'].map(name => ({ path: join(root, 'vendor', name) }))
+  .concat({ path: join(root, 'packages/typert/registry') })
 const parsed = ts.parseJsonConfigFileContent(raw.config, ts.sys, dirname(path))
 const program = ts.createProgram({ rootNames: names.map(name => resolve(name)), options: { ...parsed.options, strict: true, noEmit: true, composite: false, incremental: false }, projectReferences: parsed.projectReferences })
 const diagnostics = [...parsed.errors, ...ts.getPreEmitDiagnostics(program)]

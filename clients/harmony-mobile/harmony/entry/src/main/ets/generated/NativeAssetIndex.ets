@@ -9,7 +9,7 @@ export const nativeAssets: NativeAssetEntry[] = [
   new NativeAssetEntry("native-offline-core.js", 805617, "c4b0e41d0b07fc8bd64cc61688baaae3c9a27aa75922f91633202c45e998db82"),
   new NativeAssetEntry("native-policy.json", 1446, "f6b7091a48823d9b0e91d25496b7d32760978f9e49cd6fa9de463af3920187e0"),
   new NativeAssetEntry("native-runtime-placeholder.html", 161, "a2cbf89341fda82f3fe093009d8843473efa908656873ebae624e55deb67f11c"),
-  new NativeAssetEntry('product-rich-document.js', 699324, '64166f5bd21a26854d3acfad947273608a11da0cbb15c94c2d71511ac4d1defd'),
-  new NativeAssetEntry('workspace-document.js', 604653, '1281df2ed2de41834a9d922695a8fcff9b0b6eb15f8caa5828a6bc10bec4d292'),
-  new NativeAssetEntry('workspace-rich-document.js', 551873, '7c29fc7bc6fb7320b3bb4ec69c3290c188d5cd5038c3f23e6962b1ba9815a71f'),
+  new NativeAssetEntry('product-rich-document.js', 920963, '34a83f4a83d9fd3c1910fa21f28d559fad77401c2cc0c6bb4611a2b6fd914164'),
+  new NativeAssetEntry('workspace-document.js', 829301, 'aa7a66341407dd095703976213454e2ad38aa851ebce9c1896671106faba5730'),
+  new NativeAssetEntry('workspace-rich-document.js', 766017, 'de1704aadc7b769e64a221ae0ebb612d4044c7c3b202657bade3eeab1467bf78'),
 ]

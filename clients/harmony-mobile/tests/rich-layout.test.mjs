@@ -17,8 +17,10 @@ const built = await esbuild.build({
       const renderer = new BrowserRichRenderer(document.querySelector('iframe'), {
         request: async operation => { window.layoutRequests.push(operation); return { disposed: true }; }
       }, { rendererVersion: MOBILE_RENDERER_VERSION, packetBytes: 1048576, maxPackets: 256,
-        scrollInDocument: !location.search.includes('fixed') });
+        scrollInDocument: !location.search.includes('fixed'),
+        onHeight: (mount, height) => window.layoutHeights.push([mount.mountId, mount.snapshot.scope.renderRevision, height]) });
       window.layoutRequests = [];
+      window.layoutHeights = [];
       window.openPublication = value => renderer.open(value);
       window.closePublication = () => renderer.close();`,
   },
@@ -49,6 +51,15 @@ test('native Rich document scrolls long and expanding content and retires its si
   }
   const sections = Array.from({ length: 24 }, (_, i) => '<section>Report section ' + i + '</section>').join('')
   const long = publication('<h2>Report start</h2>' + sections + '<p id="end">Report end</p>', 'section{min-height:90px}')
+
+  await t.test('a short publication reports its content height below the full viewport', async () => {
+    assert.equal(await open(publication('<p>Short report</p>')), true)
+    await page.waitForFunction(() => window.layoutHeights.length > 0)
+    const [mount, revision, height] = await page.evaluate(() => window.layoutHeights.at(-1))
+    assert.equal(mount, 'layout-mount')
+    assert.equal(revision, 1)
+    assert.ok(height >= 24 && height < 240)
+  })
 
   await t.test('long publication scrolls in the owning document', async () => {
     assert.equal(await open(long), true)
@@ -86,6 +97,7 @@ test('native Rich document scrolls long and expanding content and retires its si
       seq: 1, packetId: 'parent-resize', type: 'resize', payload: { height: 42 } }, '*'))
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
     assert.equal(await page.locator('iframe').evaluate(frame => frame.style.height), before)
+    assert.equal(await page.evaluate(() => window.layoutHeights.some(([, , height]) => height === 43)), false)
     assert.deepEqual(await page.evaluate(() => window.layoutRequests), [])
     await page.evaluate(() => window.closePublication())
     assert.equal(await page.locator('iframe').evaluate(frame => frame.style.height), '')

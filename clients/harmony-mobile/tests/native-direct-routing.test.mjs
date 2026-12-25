@@ -17,6 +17,56 @@ const vpn = (address, routes) => ({ bearer: BEARER_VPN, linkAddresses: [link(add
 const mesh = vpn('100.99.9.8', [route('100.64.0.0', 10)])
 const proxy = vpn('172.17.1.1', [route('0.0.0.0', 0)])
 
+for (const [name, published, upgrade, direct] of [
+  ['reachable', { wlan: '10.1.2.3', port }, true, true],
+  ['refused', { wlan: '10.1.2.3', port }, false, false],
+  ['different port', { wlan: '10.1.2.3', port: port + 1 }, true, false],
+  ['no verified publication', null, true, false],
+]) {
+  test('paired Wi-Fi across subnets with ' + name, async t => {
+    resetProductSdk()
+    const authority = {}, dials = []
+    state.aliases.add('fixture-original')
+    t.mock.method(connection, 'getAllNets', async () => [{ netId: 0, bindSocket: async () => {} }])
+    t.mock.method(connection, 'getNetCapabilities', async () => ({ bearerTypes: [BEARER_WIFI] }))
+    t.mock.method(connection, 'getConnectionProperties', async () => wifi('10.1.4.8', 22))
+    t.mock.method(socket, 'constructUDPSocketInstance', () => ({
+      bind: async () => {}, setExtraOptions: async () => {}, on() {},
+      send: async () => { throw new Error('broadcast unavailable') }, close: async () => {},
+    }))
+    network.factory = () => {
+      const events = new Map()
+      return {
+        on: (name, fn) => events.set(name, fn),
+        connect: async url => {
+          dials.push(url)
+          if (!upgrade && url.startsWith('ws:')) return false
+          events.get('open')()
+          return true
+        },
+        close: async () => true,
+      }
+    }
+    const owner = new NativePairedConnectionOwner(authority,
+      new NativePairedPolicy('relay.example', 'fixture-route', 'fixture-original', 2, 26, 65536, config.maxTotalSendBytes, config.relay))
+    t.mock.method(owner, 'lookupEndpoints', async () => published)
+    try {
+      const path = await owner.acquireLanPortsNative(authority, 'desktop', undefined, port, 1500,
+        undefined, true, undefined, { epoch: 1, expiresAt: Date.now() + 60000 })
+      assert.equal(path.direct, direct)
+      const expected = published?.port === port ? ['ws://10.1.2.3:17847/harmony/lan/v1'] : []
+      if (direct) await path.ports.lan.open(new AbortController().signal)
+      else {
+        await owner.openDeviceControlNative(authority)
+        expected.push('wss://relay.example/harmony/relay/control/v1')
+      }
+      assert.deepEqual(dials, expected)
+    } finally {
+      await owner.closeNative(authority)
+    }
+  })
+}
+
 for (const scenario of [
   { wifi: true, mesh: true, forward: true, reverse: true, result: 'lan', attempts: ['discovery', 'forward'] },
   { wifi: true, mesh: false, forward: false, reverse: true, result: 'lan-reverse', attempts: ['discovery', 'forward', 'reverse'] },
@@ -101,13 +151,16 @@ test('same SSID does not make addresses from different IPv4 prefixes local', () 
   ]), false)
 })
 
-for (const [name, links, broadcast, target, discovered] of [
-  ['cellular without a Mesh route', [], undefined, undefined],
+for (const [name, links, broadcast, target, discovered, fault] of [
+  ['unreachable Wi-Fi peer', [wifi('192.168.1.80', 24)], '192.168.1.255', undefined, false, 'refused'],
+  ['late Wi-Fi upgrade after the deadline', [wifi('192.168.1.80', 24)], '192.168.1.255', undefined, false, 'late'],
+  ['cellular without a Mesh route', [{ bearer: connection.NetBearType.BEARER_CELLULAR }], undefined, undefined],
+  ['cellular default with a secondary Wi-Fi link', [{ bearer: connection.NetBearType.BEARER_CELLULAR }, wifi('192.168.1.80', 24)], undefined, undefined],
   ['different WLAN subnet and unrelated VPN', [wifi('10.0.34.8', 22), proxy], '10.0.35.255', undefined],
   ['matching WLAN with Mesh also available', [wifi('192.168.1.80', 24), mesh], '192.168.1.255', desktop],
   ['a fresh reply replaces a stale WLAN hint and rejects an off-subnet reply', [wifi('192.168.1.80', 24), mesh], '192.168.1.255', '192.168.1.106', true],
-  ['different WLAN subnet with a Mesh route', [wifi('10.0.34.8', 22), mesh], '10.0.35.255', tailnet],
-  ['cellular with a Mesh route', [mesh], undefined, tailnet],
+  ['different WLAN subnet with a Mesh route', [wifi('10.0.34.8', 22), mesh], '10.0.35.255', undefined],
+  ['cellular with a Mesh route', [mesh], undefined, undefined],
 ]) {
   test(name, async t => {
     resetProductSdk()
@@ -134,24 +187,45 @@ for (const [name, links, broadcast, target, discovered] of [
       },
       close: async () => {},
     }))
-    network.factory = () => ({
-      on() {},
-      connect: async url => { dials.push(url); return true },
-      close: async () => true,
-    })
+    let late, closes = 0
+    network.factory = () => {
+      const events = new Map()
+      return {
+        on: (name, fn) => events.set(name, fn),
+        connect: async url => {
+          dials.push(url)
+          if (url.startsWith('ws:') && fault === 'refused') return false
+          if (url.startsWith('ws:') && fault === 'late') return new Promise(resolve => {
+            late = () => { events.get('open')(); resolve(true) }
+          })
+          events.get('open')()
+          return true
+        },
+        close: async () => { closes++; return true },
+      }
+    }
     const authority = {}
     state.aliases.add('fixture-original')
     const owner = new NativePairedConnectionOwner(authority,
       new NativePairedPolicy('relay.example', 'fixture-route', 'fixture-original', 2, 26, 65536, config.maxTotalSendBytes, config.relay))
     try {
-      const ports = await owner.acquireLanPortsNative(authority, 'desktop', desktop, port, tailnet, undefined, true, address => selected.push(address))
-      const opening = ports.lan.open(new AbortController().signal)
+      const path = await owner.acquireLanPortsNative(authority, 'desktop', desktop, port, fault === 'late' ? 75 : 1500,
+        undefined, true, address => selected.push(address))
+      assert.equal(path.direct, target !== undefined)
       if (target === undefined) {
-        await assert.rejects(opening, error => error.diagnostic?.category === 'mesh-required')
-        assert.deepEqual(dials, [])
+        assert.ok('control' in path.ports)
+        assert.deepEqual(dials, fault ? ['ws://' + desktop + ':' + port + '/harmony/lan/v1'] : [])
+        if (fault === 'late') {
+          assert.equal(typeof late, 'function')
+          assert.ok(closes >= 1)
+          late()
+          await new Promise(resolve => setImmediate(resolve))
+        }
+        await owner.openDeviceControlNative(authority)
+        assert.equal(dials.at(-1), 'wss://relay.example/harmony/relay/control/v1')
         assert.deepEqual(selected, [])
       } else {
-        await opening
+        await path.ports.lan.open(new AbortController().signal)
         assert.deepEqual(dials, ['ws://' + target + ':' + port + '/harmony/lan/v1'])
         assert.deepEqual(selected, [target])
       }
@@ -159,5 +233,81 @@ for (const [name, links, broadcast, target, discovered] of [
     } finally {
       await owner.closeNative(authority)
     }
+  })
+}
+
+test('a stalled published Wi-Fi upgrade leaves time to accept a reverse connection', async t => {
+  resetProductSdk()
+  const authority = {}
+  state.aliases.add('fixture-original')
+  t.mock.method(connection, 'getAllNets', async () => [{ netId: 0, bindSocket: async () => {} }])
+  t.mock.method(connection, 'getNetCapabilities', async () => ({ bearerTypes: [BEARER_WIFI] }))
+  t.mock.method(connection, 'getConnectionProperties', async () => wifi('10.1.4.8', 22))
+  t.mock.method(socket, 'constructUDPSocketInstance', () => ({
+    bind: async () => {}, setExtraOptions: async () => {}, on() {},
+    send: async () => { throw new Error('broadcast unavailable') }, close: async () => {},
+  }))
+  const order = []
+  network.factory = () => ({
+    on() {}, connect: async () => { order.push('dial'); return true },
+    close: async () => { order.push('close'); return true },
+  })
+  const owner = new NativePairedConnectionOwner(authority,
+    new NativePairedPolicy('relay.example', 'fixture-route', 'fixture-original', 2, 26, 65536, config.maxTotalSendBytes, config.relay))
+  t.mock.method(owner, 'lookupEndpoints', async () => ({wlan: desktop, port}))
+  t.mock.method(NativeReverseLan.prototype, 'open', async () => { order.push('reverse'); return {} })
+  try {
+    const path = await owner.acquireLanPortsNative(authority, 'desktop', undefined, port, 900,
+      undefined, true, undefined, {epoch: 1, expiresAt: Date.now() + 60000})
+    assert.equal(path.direct, true)
+    assert.deepEqual(order, ['dial', 'close', 'reverse'])
+  } finally { await owner.closeNative(authority) }
+})
+
+for (const available of ['forward', 'reverse', 'offline', 'changed-network']) {
+  test('desktop listener becomes available during the same Wi-Fi probe: ' + available, async () => {
+    let lookups = 0, forwards = 0, offers = 0, waits = 0
+    const route = selectNativePublishedEndpoint({
+      wifi: true, mesh: false, discoveryPort: port, onWifiSubnet: () => false,
+      discover: async () => undefined,
+      lookup: async () => { lookups++; return { wlan: desktop, port } },
+      meshCanReach: async () => false,
+      dial: async address => { assert.equal(address, desktop); return ++forwards === 2 && available === 'forward' },
+      reverse: async () => ++offers === 2 && available === 'reverse',
+      waitForListener: async () => { waits++; return available !== 'changed-network' },
+    })
+    if (available === 'forward' || available === 'reverse') assert.equal(await route, available === 'forward' ? 'lan' : 'lan-reverse')
+    else await assert.rejects(route)
+    assert.equal(lookups, 1)
+    assert.equal(waits, 1)
+    assert.equal(forwards, available === 'changed-network' ? 1 : 2)
+    assert.equal(offers, available === 'forward' || available === 'changed-network' ? 1 : 2)
+  })
+}
+for (const outcome of ['ready', 'timeout', 'cancelled']) {
+  test('the Wi-Fi readiness probe closes its TCP socket on ' + outcome, async t => {
+    resetProductSdk()
+    const authority = {}, order = [], signal = new AbortController()
+    const link = {address: '10.1.4.8', network: {bindSocket: async s => {
+      assert.equal(s, probe)
+      order.push('network')
+      if (outcome === 'cancelled') signal.abort()
+    }}}
+    const probe = {
+      bind: async local => { assert.equal(local.address, link.address); order.push('bind') },
+      connect: async options => {
+        assert.deepEqual(options, {address: {address: desktop, family: 1, port}, timeout: 1350})
+        order.push('connect')
+        if (outcome === 'timeout') throw Error('timeout')
+      },
+      close: async () => { order.push('close') },
+    }
+    t.mock.method(socket, 'constructTCPSocketInstance', () => probe)
+    const owner = new NativePairedConnectionOwner(authority,
+      new NativePairedPolicy('relay.example', 'fixture-route', 'fixture-original', 2, 26, 65536, config.maxTotalSendBytes, config.relay))
+    try {
+      assert.equal(await owner.listenerReady(link, desktop, port, signal.signal, 1350), outcome === 'ready')
+      assert.deepEqual(order, outcome === 'cancelled' ? ['bind', 'network', 'close'] : ['bind', 'network', 'connect', 'close'])
+    } finally { await owner.closeNative(authority) }
   })
 }

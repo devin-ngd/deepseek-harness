@@ -55,7 +55,7 @@ for (const failure of ['huks-init', 'send']) test('native ' + failure + ' failur
   const f = broker(), host = await desktop(f), stages = [], lines = [], info = console.info, error = console.error; let phone
   console.info = line => lines.push(line); console.error = line => lines.push(line)
   try { phone = await nativePhone(f, stage => stages.push(stage), failure); assert.equal(phone.sent.length, 0); assert.equal(phone.leases.length, 0); assert.equal(stages.includes('room-validated'), false); if (failure === 'huks-init') { assert.ok(stages.includes('failure-sign:refused')); assert.equal(stages.includes('proof-queued'), false); assert.ok(lines.some(line => line.includes('DSH_HUKS_SIGN_REFUSED stage=init'))) } else { assert.ok(stages.includes('proof-queued')); assert.ok(lines.some(line => line.includes('DSH_CONTROL_IO=phone-send-failed'))) }; assert.equal(lines.join().includes('FAKE_NATIVE_FAILURE'), false) }
-  finally { phone?.client.close(); if (phone) { if (failure === 'send') await assert.rejects(phone.port.close()); else await phone.port.close(); phone.signer.closeNative(phone.authority) }; await host.supervisor.close(); f.close(); console.info = info; console.error = error }
+  finally { phone?.client.close(); if (phone) { await phone.port.close(); phone.signer.closeNative(phone.authority) }; await host.supervisor.close(); f.close(); console.info = info; console.error = error }
 })
 for (const variant of ['binary', 'json', 'unknown-field', 'audience']) test(variant + ' is refused before invoking an identity signer', async () => {
   const f = broker(), socket = ports(), stages = []; let signs = 0

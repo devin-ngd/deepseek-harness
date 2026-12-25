@@ -1,4 +1,5 @@
 /** Desktop control subscription and TCP dial for the original paired phone. */
+import { randomBytes } from 'node:crypto'
 import { Socket } from 'node:net'
 import WebSocket from 'ws'
 import type { P256IdentitySigner } from '../src/e2e-channel.ts'
@@ -11,9 +12,9 @@ import { boundDesktopControl, validateDesktopWssPolicy, type DesktopWssPolicy } 
 import { nodeRelaySocket } from './relay-upgrade.ts'
 import { nodeE2EPrimitives, p256CredentialId } from './p256-channel.ts'
 
-/** @param offer - verified phone offer. @param localAddress - current configured WLAN address. @param policy - socket bounds. @param signal - dial lifetime. @returns the admitted port and its close receipt, or undefined after a failed dial is released. */
+/** @param offer - verified phone offer. @param localAddress - current configured WLAN address. @param policy - socket bounds. @param signal - dial lifetime. @param pingIntervalMs - probe period for a paired phone supporting reverse heartbeats. @returns the admitted port and its close receipt, or undefined after a failed dial is released. */
 export async function dialDesktopReverse(offer: ReverseLanOffer, localAddress: string, policy: DesktopWssPolicy,
-  signal: AbortSignal): Promise<{ port: ReverseTcpPort; closed: Promise<void> } | undefined> {
+  signal: AbortSignal, pingIntervalMs?: number): Promise<{ port: ReverseTcpPort; closed: Promise<void> } | undefined> {
   const socket = new Socket()
   const closed = new Promise<void>(resolve => socket.once('close', () => resolve()))
   const port = new ReverseTcpPort(policy.maxFrameBytes, policy.maxBufferedBytes, bytes => { socket.write(bytes) },
@@ -33,6 +34,12 @@ export async function dialDesktopReverse(offer: ReverseLanOffer, localAddress: s
       socket.once('close', () => resolve(false))
     })
     if (!connected || !await admitReverseTcp(port, offer.nonce, 'desktop', dialSignal) || dialSignal.aborted) return undefined
+    if (pingIntervalMs !== undefined) {
+      const timer = setInterval(() => {
+        try { port.probe(randomBytes(16).toString('hex')) } catch (error) { void error; port.terminate() }
+      }, pingIntervalMs)
+      port.onEnd(() => clearInterval(timer))
+    }
     admitted = true
     return { port, closed }
   } finally {

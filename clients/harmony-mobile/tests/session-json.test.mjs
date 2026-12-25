@@ -13,6 +13,7 @@ import { isRichJson } from '../.build/upstream.js'
 const config = JSON.parse(await readFile(new URL('../product.config.json', import.meta.url), 'utf8'))
 const owner = { desktopId: 'json-desktop', deviceId: 'json-phone', sessionId: 'json-session' }
 const route = { desktopId: owner.desktopId, profileId: 'desktop', sessionId: owner.sessionId }
+const directoryRow = { sessionId: owner.sessionId, profileId: route.profileId, title: 'JSON fixture', projectId: null }
 const tools = [{ name: 'ask', parameters: { type: 'object', properties: { questions: { type: 'array', items: { type: 'object', properties: { options: { type: 'array', items: { type: 'object', properties: { label: { type: 'string' } } } } } } } } } }]
 const event = { type: 'request/header', seq: 0, time: 100, data: { header: { tools } } }
 const snapshot = { type: 'snapshot', header: { version: 4, id: owner.sessionId, createdAt: 100, isSeeded: false }, cursor: 0, records: [{ type: 'event', event }], hasMore: false, projections: { asOfSeq: 0, values: {} }, assistantStream: { revision: 0 } }
@@ -29,7 +30,7 @@ test('nested canonical tool schemas reach a writable native Session through both
   rpc = new DeviceProductRpc(network, scheduler, 10000, 8, 'json-native')
   const transport = new PairedProductTransport(config.core.transport, 100000, () => 100, scheduler, async (status, receive) => {
     status('authorized')
-    return rpc.view(route, receive)
+    return rpc.view(route, directoryRow, receive)
   }, () => {}, lifetime.signal)
   const model = new SemanticPhone(owner, config.core.domain, 512)
   const core = new PhoneCore(transport, model, { ...config.core.core, grantEpoch: 1, clock: () => 100, nextCommandId: () => 'json-command' })
@@ -68,7 +69,7 @@ test('a fragmented reply reaches completion through the selected native RPC view
     async stop(id) { stopped.push(id) }, async close() {},
   }
   rpc = new DeviceProductRpc(network, scheduler, 10000, 8, 'fragment-native')
-  const transport = new PairedProductTransport(config.core.transport, 600000, () => 100, scheduler, async (status, receive) => { status('authorized'); return rpc.view(route, receive) }, () => {}, lifetime.signal)
+  const transport = new PairedProductTransport(config.core.transport, 600000, () => 100, scheduler, async (status, receive) => { status('authorized'); return rpc.view(route, directoryRow, receive) }, () => {}, lifetime.signal)
   const model = new SemanticPhone(owner, config.core.domain, 512)
   let commands = 0, relayCursor = 0, revision = 0, index = 0
   const core = new PhoneCore(transport, model, { ...config.core.core, grantEpoch: 1, clock: () => 100, nextCommandId: () => 'fragment-' + ++commands })
@@ -86,15 +87,20 @@ test('a fragmented reply reaches completion through the selected native RPC view
     await transport.start(); await stream.next()
     await core.submit('hello-once', 'Hello')
     assert.equal(model.view.task, 'accepted')
-    await deliver(eventFrame('turn/start', 1, { turn: 1 }))
+    const running = await deliver(eventFrame('turn/start', 1, { turn: 1 }))
+    assert.equal(running.turnStartSeq, 1)
+    assert.equal(running.activeTurn, 1)
     await live({ type: 'start', startedAfterSeq: 1, turn: 1, step: 1 })
     for (let at = 0; at <= config.core.domain.maxBlocks; at++) await live({ type: 'chunk', index: index++, time: 100, chunk: { type: 'reasoning-delta', index: 0, text: 'r' } })
     await live({ type: 'chunk', index: index++, time: 100, chunk: { type: 'text-delta', index: 1, text: 'Hello' } })
     assert.equal(model.view.liveText, 'Hello')
     await deliver(eventFrame('assistant/message', 2, { turn: 1, step: 1, message: { id: 'hello-reply', role: 'assistant', content: [{ type: 'text', text: 'Hello' }], source: { kind: 'llm' } }, stream: [] }, { surfaceOp: 'append' }))
+    assert.equal(model.view.liveText, '')
     await live({ type: 'end', index, outcome: { kind: 'committed', eventType: 'assistant/message', seq: 2 } })
     const completed = await deliver(eventFrame('turn/end', 3, { turn: 1, reason: { kind: 'completed' } }))
     assert.equal(completed.task, 'completed'); assert.equal(completed.readOnly, false)
+    assert.equal(completed.activeTurn, undefined)
+    assert.equal(completed.turnStartSeq, 1)
     assert.equal(completed.messages.at(-1).parts[0].text, 'Hello')
     assert.deepEqual(requests, ['task.submit'])
     await assert.rejects(live({ type: 'chunk', index, time: 100, chunk: { type: 'text-delta', index: 1, text: false } }), error => error.code === 'domain-invalid')
@@ -130,7 +136,7 @@ test('idle native read segments retain writable history for more than three minu
     stop: async () => {}, close: async () => {},
   }
   rpc = new DeviceProductRpc(network, scheduler, 10000, 8, 'idle-native')
-  const transport = new PairedProductTransport(config.core.transport, 600000, () => now, scheduler, async (status, receive) => { status('authorized'); return rpc.view(route, receive) }, () => {}, lifetime.signal)
+  const transport = new PairedProductTransport(config.core.transport, 600000, () => now, scheduler, async (status, receive) => { status('authorized'); return rpc.view(route, directoryRow, receive) }, () => {}, lifetime.signal)
   const model = new SemanticPhone(owner, config.core.domain, 512)
   let commands = 0
   const core = new PhoneCore(transport, model, { ...config.core.core, follow: { ...config.core.core.follow, retryDelayMs: 1 }, grantEpoch: 1, clock: () => now, nextCommandId: () => 'idle-' + ++commands })

@@ -9,10 +9,12 @@ export default { ...util, URL: { parseURL: (input, base) => new TestURL(input, b
 export const deviceInfo = { sdkApiVersion: 26 }
 export const socket = {
   constructUDPSocketInstance() { throw new Error('UDP discovery requires a dedicated test port') },
+  constructTCPSocketInstance() { throw new Error('TCP readiness requires a dedicated test port') },
   constructTCPSocketServerInstance() { throw new Error('Reverse LAN requires a dedicated test listener') },
 }
 export const connection = {
   NetBearType: { BEARER_CELLULAR: 0, BEARER_WIFI: 1, BEARER_VPN: 4 },
+  getDefaultNet: async () => ({ netId: 0 }),
   getAllNets: async () => [],
   getNetCapabilities: async () => ({ bearerTypes: [] }),
   getConnectionProperties: async () => ({ linkAddresses: [], routes: [] }),

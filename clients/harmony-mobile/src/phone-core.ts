@@ -44,15 +44,19 @@ export class PhoneCore {
     catch (error) { void error; this.commandObservationFailures++ } // Only the optional diagnostic sink is contained; the clock and provider remain product owners.
     return { protocol: MOBILE_LINK_PROTOCOL, desktopId: this.model.owner.desktopId, deviceId: this.model.owner.deviceId, commandId, grantEpoch: this.config.grantEpoch, expiresAt, operation, payload }
   }
-  /** @param signal - foreground lifetime. @returns admitted views; read renewal uses fresh session.sync commands at the last admitted cursor. Continuous mode resets consecutive failures after a clean segment. Task, action and cancellation commands are never retried here. */
-  async *follow(signal: AbortSignal): AsyncIterable<PhoneView> {
+  /** @param signal - foreground lifetime. @param historyChanged - local observer informed before each view of whether it follows a reset or durable event. @returns admitted views; read renewal uses fresh session.sync commands at the last admitted cursor. Continuous mode resets consecutive failures after a clean segment. Task, action and cancellation commands are never retried here. */
+  async *follow(signal: AbortSignal, historyChanged?: (changed: boolean) => void): AsyncIterable<PhoneView> {
     const policy = this.config.follow
     let segments = 0, failures = 0
     try {
       while (!signal.aborted) {
         if (policy.mode === 'bounded' && segments++ >= policy.maxSegments) throw new TransportError('follow-budget-exhausted')
         try {
-          for await (const item of this.provider.follow(this.command('session.sync', { sessionId: this.model.owner.sessionId, afterSeq: this.model.view.cursor }), this.model.resume, signal)) if (this.model.accept(item)) yield this.model.view
+          for await (const item of this.provider.follow(this.command('session.sync', { sessionId: this.model.owner.sessionId, afterSeq: this.model.view.cursor }), this.model.resume, signal)) {
+            if (!this.model.accept(item)) continue
+            historyChanged?.(item.kind === 'reset' || object(item.payload).type === 'event')
+            yield this.model.view
+          }
           if (policy.mode === 'once' || signal.aborted) return
           if (policy.mode === 'continuous') failures = 0
         } catch (error) {

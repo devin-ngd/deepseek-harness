@@ -20,6 +20,35 @@ export class ReverseTcpPort implements RelaySocket {
   private receiver: Receive | undefined
   private readonly ends = new Set<() => void>()
   private closed = false
+  private admittedRole?: 'phone' | 'desktop'
+  private pendingPong: string | undefined
+
+  /** @param role - local side after one-use admission. */
+  admitted(role: 'phone' | 'desktop'): void { this.admittedRole = role }
+
+  /** @param nonce - fresh desktop challenge, independent of pairing and E2E messages. */
+  probe(nonce: string): void {
+    if (this.admittedRole !== 'desktop' || this.pendingPong !== undefined || !/^[0-9a-f]{32}$/.test(nonce)) {
+      this.terminate()
+      return
+    }
+    this.pendingPong = 'pong:' + nonce
+    this.sendText('ping:' + nonce)
+  }
+
+  private heartbeat(frame: Frame): boolean {
+    if (this.admittedRole === undefined || frame.binary || frame.bytes.length !== 37) return false
+    const text = decoder.decode(frame.bytes)
+    if (this.admittedRole === 'phone' && /^ping:[0-9a-f]{32}$/.test(text)) {
+      this.sendText('pong:' + text.slice(5))
+      return true
+    }
+    if (this.admittedRole === 'desktop' && text === this.pendingPong) {
+      this.pendingPong = undefined
+      return true
+    }
+    return false
+  }
 
   /** @param maxFrame - shared E2E frame cap. @param maxQueued - receive and send byte cap. @param write - owned TCP writer. @param buffered - outstanding TCP writes. @param release - starts transport cleanup. */
   constructor(private readonly maxFrame: number, private readonly maxQueued: number,
@@ -63,7 +92,7 @@ export class ReverseTcpPort implements RelaySocket {
     while (!this.closed && this.receiver !== undefined && this.queue.length > 0) {
       const frame = this.queue.shift()!
       this.queuedBytes -= frame.bytes.length
-      try { this.receiver(frame.bytes, frame.binary) } catch (error) { void error; this.terminate() }
+      try { if (!this.heartbeat(frame)) this.receiver(frame.bytes, frame.binary) } catch (error) { void error; this.terminate() }
     }
   }
 
@@ -139,6 +168,7 @@ export function admitReverseTcp(port: ReverseTcpPort, nonce: string, role: 'desk
     stopFrame = port.onFrame((bytes, binary) => {
       if (binary || decoder.decode(bytes) !== (role === 'phone' ? request : acknowledged)) { finish(false); return }
       if (role === 'phone') port.sendText(acknowledged)
+      port.admitted(role)
       finish(true)
     })
     if (done) stopFrame()

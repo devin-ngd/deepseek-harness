@@ -198,6 +198,12 @@
     "onClick": "(() => { this.identityPending = true; })"
   },
   {
+    "id": "product-identity-begin",
+    "resource": "app.string.product_identity_begin",
+    "enabled": "(this.identityAlias.length > 0 && !this.busy)",
+    "onClick": "(() => { this.identityPending = true; })"
+  },
+  {
     "id": "product-identity-confirm",
     "resource": "app.string.product_identity_confirm",
     "enabled": "(!this.busy)",
@@ -232,6 +238,12 @@
     "resource": null,
     "enabled": "(!this.busy && !this.creationLoading && !this.creationFailed)",
     "onClick": "(() => this.run(() => this.createSession(null)))"
+  },
+  {
+    "id": "product-push-enable",
+    "resource": "app.string.push_enable",
+    "enabled": "(this.pushEntryAvailable())",
+    "onClick": "(() => this.run(() => this.enablePush()))"
   },
   {
     "id": "product-route-preview",

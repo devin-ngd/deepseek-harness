@@ -46,7 +46,7 @@ const settings = z.object({ enabled: z.literal(true), desktopId: identifier, dev
   historyPage: z.object({ maxMessages: positive.max(50), targetBytes: positive, openingMaxMessages: positive.max(50).optional(),
     turnWindow: z.object({ minMessages: positive, minTurns: positive }).strict().optional() }).strict()
     .refine(value => value.turnWindow === undefined || value.turnWindow.minMessages <= value.maxMessages).optional(),
-  lan: z.object({ address: z.string().optional(), port: positive.max(65535),
+  lan: z.object({ address: z.string().optional(), port: positive.max(65535), peerIdleMs: positive.optional(), pingIntervalMs: positive.optional(), reversePingIntervalMs: positive.optional(), relayHeartbeatTimeoutMs: positive.optional(),
     tailnet: z.object({ localAddress: tailnetAddress, peerAddress: tailnetAddress }).strict().refine(value => value.localAddress !== value.peerAddress).optional(),
     rendezvous: z.object({ wlanInterface: z.string().min(1).max(128).optional(), tailnetInterface: z.string().min(1).max(128).optional(), tailnetPeerAddress: tailnetAddress.optional() }).strict()
       .refine(value => (value.tailnetInterface === undefined) === (value.tailnetPeerAddress === undefined)
@@ -169,7 +169,7 @@ class DeviceCommand {
         } } }
       } catch (error) { await Promise.all([stop(), ports.lan.close()]); throw error }
     }
-    const openPorts = () => lan === undefined ? openRelay() : { listeners: [() => openLan(lan), openRelay], reconnectMs: this.options.reconnectMs }
+    const openPorts = () => lan === undefined ? openRelay() : { listeners: [() => openLan(lan), openRelay], reconnectMs: this.options.reconnectMs, peerIdleMs: lan.peerIdleMs, relayHeartbeatTimeoutMs: lan.relayHeartbeatTimeoutMs }
     const interactions = new DeviceInteractionAccess(prepared.context)
     await deviceCommandStep('relay-provider', () => prepared.context.provide('harmonyRelayLifecycle', this.relay = new DeviceBindingDesktopRelay(prepared.owner, provider, { ...selection, desktopId: record.desktopId, interactions: async (request, active) => {
       const consent = await this.interactionConsent.authorize(record.signature)

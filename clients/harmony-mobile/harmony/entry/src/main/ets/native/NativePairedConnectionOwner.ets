@@ -1,19 +1,20 @@
 /** Native product connection owner. Existing HUKS identity, fresh transient agreement, both WS roles and shared protocol stay outside rich guests. Construction is inert. */
+import { socket as netSocket } from '@kit.NetworkKit'
 import { util } from '@kit.ArkTS'
 import { cryptoFramework } from '@kit.CryptoArchitectureKit'
 import { huks } from '@kit.UniversalKeystoreKit'
-import { NativePairedCore, NativePort, NativePorts, NativeLanPorts, NativeSignal, NativeLease, NativeAgreement, NativePrimitives, NativeSchedule, NativeRelayBudgets, NativeDeviceEndpoints, NativeReverseOffer, DEVICE_LAN_PATH, DEVICE_LAN_PROTOCOL, isIpv4InSubnet, lanDiscoveryScope, lookupNativeDeviceEndpoints, publishNativeReverse } from '../paired/PairedCore'
-import { DeviceConnectionFailure } from '../product/ProductCore'
+import { NativePairedCore, NativePort, NativePorts, NativeLanPorts, NativeDeviceLinkPorts, NativeReverseController, reverseAttemptController, NativeSignal, NativeLease, NativeAgreement, NativePrimitives, NativeSchedule, NativeRelayBudgets, NativeDeviceEndpoints, NativeReverseOffer, DEVICE_LAN_PATH, DEVICE_LAN_PROTOCOL, isDeviceLanEndpoint, isIpv4InSubnet, lanDiscoveryScope, lookupNativeDeviceEndpoints, publishNativeReverse } from '../paired/PairedCore'
 import { NativeDeviceKeys, NativeDeviceKeyPolicy } from './NativeDeviceKeys'
 import { NativeExistingIdentitySigner } from './NativeExistingIdentitySigner'
 import { NativeCryptoPrimitives } from './NativeCryptoPrimitives'
 import { NativeTransientAgreement } from './NativeTransientAgreement'
 import { NativeRelaySocket, NativeRelayPolicy } from './NativeRelaySocket'
 import { discoverNativeLanAddress } from './NativeLanDiscovery'
-import { readNativeDirectNetwork } from './NativeDirectNetwork'
+import { NativeWifiLink, readNativeDirectNetwork } from './NativeDirectNetwork'
 import { NativeEndpointSelection, selectNativePublishedEndpoint } from './NativeEndpointSelection'
 import { NativeReverseLan } from './NativeReverseLan'
 export interface NativeEndpointTrust { epoch: number; expiresAt: number }
+export interface NativeDevicePath { ports: NativeDeviceLinkPorts; direct: boolean }
 type NativeDirectDial = (address: string, port: number) => Promise<NativePort | undefined>
 export class NativeProductCodec implements NativePrimitives {
   private base64: util.Base64Helper = new util.Base64Helper()
@@ -82,7 +83,9 @@ export class NativePairedPolicy {
   readonly maxCryptoBytes: number
   readonly maxTotalSendBytes: number
   readonly budgets: NativeRelayBudgets
-  constructor(host: string, pairId: string, identityAlias: string, storage: huks.HuksAuthStorageLevel, deviceApiVerified: number, maxCryptoBytes: number, maxTotalSendBytes: number, budgets: NativeRelayBudgets) { this.host = host; this.pairId = pairId; this.identityAlias = identityAlias; this.storage = storage; this.deviceApiVerified = deviceApiVerified; this.maxCryptoBytes = maxCryptoBytes; this.maxTotalSendBytes = maxTotalSendBytes; this.budgets = budgets }
+  readonly relayUpgradeMs?: number
+  readonly relayFirstFrameMs?: number
+  constructor(host: string, pairId: string, identityAlias: string, storage: huks.HuksAuthStorageLevel, deviceApiVerified: number, maxCryptoBytes: number, maxTotalSendBytes: number, budgets: NativeRelayBudgets, relayUpgradeMs?: number, relayFirstFrameMs?: number) { this.relayFirstFrameMs = relayFirstFrameMs; this.relayUpgradeMs = relayUpgradeMs; this.host = host; this.pairId = pairId; this.identityAlias = identityAlias; this.storage = storage; this.deviceApiVerified = deviceApiVerified; this.maxCryptoBytes = maxCryptoBytes; this.maxTotalSendBytes = maxTotalSendBytes; this.budgets = budgets }
 }
 /** Connect and close are native lifecycle calls; no default app entry or Web bridge activates them. */
 export class NativePairedConnectionOwner {
@@ -96,6 +99,7 @@ export class NativePairedConnectionOwner {
   private currentData: Port | undefined = undefined
   private reverse: NativeReverseLan | undefined = undefined
   private deviceControl: Port | undefined = undefined
+  private probe: NativeReverseController | undefined = undefined
   private acquisition: Promise<void> | undefined = undefined
   private authority: object
   private policy: NativePairedPolicy
@@ -109,7 +113,7 @@ export class NativePairedConnectionOwner {
   private async acquirePorts(authority: object, remoteDesktopSpki: string, diagnostic?: (stage: string) => void): Promise<NativePorts> {
     const crypto = new NativeCryptoPrimitives(this.policy.maxCryptoBytes), codec = new NativeProductCodec(crypto), keys = new NativeDeviceKeys(new NativeDeviceKeyPolicy(authority, this.policy.identityAlias, this.policy.storage, this.policy.maxCryptoBytes)), signer = new NativeExistingIdentitySigner(authority, keys, crypto); this.signer = signer
     try {
-      diagnostic?.('identity-read'); const publicSpki = codec.encode(await signer.initializeNative(authority)); diagnostic?.('native-channel'); if (this.closed) throw new Error('native paired closed'); const socketPolicy = new NativeRelayPolicy(authority, this.policy.host, this.policy.deviceApiVerified, this.policy.budgets.handshakeMs, this.policy.budgets.e2e.maxFrameBytes, this.policy.maxTotalSendBytes), control = new Port(authority, socketPolicy, this.policy.budgets.maxQueuedBytes, true); this.ports.push(control); this.deviceControl = control
+      diagnostic?.('identity-read'); const publicSpki = codec.encode(await signer.initializeNative(authority)); diagnostic?.('native-channel'); if (this.closed) throw new Error('native paired closed'); const socketPolicy = new NativeRelayPolicy(authority, this.policy.host, this.policy.deviceApiVerified, this.policy.budgets.handshakeMs, this.policy.budgets.e2e.maxFrameBytes, this.policy.maxTotalSendBytes, this.policy.relayUpgradeMs, this.policy.relayFirstFrameMs), control = new Port(authority, socketPolicy, this.policy.budgets.maxQueuedBytes, true); this.ports.push(control); this.deviceControl = control
       const ports: NativePorts = { control, diagnostic: (stage: string): void => { if (/^(relay-ready|peer-hello|keys-derived|finished-sent|peer-verified|frame-budget-rejected|handshake-deadline|closed|failure-(ready|hello|finished|data):(invalid|key-invalid|signature-denied|not-ready|sequence|capacity|closed|decrypt-failed|format|unexpected))$/.test(stage)) console.info('DSH_E2E_STAGE=phone-' + stage) }, controlDiagnostic: (stage: string): void => { if (/^(frame-received|frame-decoded|challenge-validated|identity-validated|sign-started|sign-completed|proof-queued|room-validated|challenge-deadline|trust-deadline|closed|failure-(wire|decode|challenge|identity|sign|send|room):(format|refused))$/.test(stage)) console.info('DSH_CONTROL_STAGE=phone-' + stage) }, signer: { publicSpki, sign: bytes => signer.signNative(authority, bytes) }, primitives: codec, remotePublicSpki: remoteDesktopSpki, scheduler: new Schedule(), clock: () => Date.now(), agreement: async () => { const key = new NativeTransientAgreement(authority); this.agreements.push(key); await key.initialize(authority); if (this.closed) { key.close(); throw new Error('native agreement closed') }; return { key: new Agreement(authority, key, codec), nonce: cryptoFramework.createRandom().generateRandomSync(32).data } }, data: async lease => { control.authenticated(); const port = new Port(authority, socketPolicy, this.policy.budgets.maxQueuedBytes, false); this.ports.push(port); this.currentData = port; await port.openRoom(lease); if (this.closed || lease.signal.aborted) { await port.close(); throw new Error('native room closed') }; return port } }
       return ports
     } catch (error) { void error; throw new Error('native paired ports unavailable') }
@@ -126,10 +130,12 @@ export class NativePairedConnectionOwner {
     const operation = this.acquirePorts(authority, remoteDesktopSpki, diagnostic); this.acquisition = operation.then(() => {})
     return operation.catch(async (error: Error) => { try { await this.closeNative(authority) } catch (cleanup) { void cleanup; diagnostic?.('cleanup-failed') }; throw error })
   }
-  /** Acquire the original HUKS signer and one direct port for the validated device configuration. */
-  async acquireLanPortsNative(authority: object, remoteDesktopSpki: string, address: string | undefined, tcpPort: number, tailnetAddress: string | undefined, diagnostic?: (stage: string) => void, inspectNetwork: boolean = false, selectedAddress?: (address: string, port: number) => void, rendezvous?: NativeEndpointTrust): Promise<NativeLanPorts> {
+  /** Probe one WLAN upgrade before creating either authenticated endpoint. Both carriers reuse the pinned identity. */
+  async acquireLanPortsNative(authority: object, remoteDesktopSpki: string, address: string | undefined, tcpPort: number, probeMs: number, diagnostic?: (stage: string) => void, inspectNetwork: boolean = true, selectedAddress?: (address: string, port: number) => void, rendezvous?: NativeEndpointTrust): Promise<NativeDevicePath> {
     const ports = await this.acquireDevicePortsNative(authority, remoteDesktopSpki, diagnostic)
     if (this.closed) throw new Error('native LAN retired')
+    const probe = reverseAttemptController()
+    this.probe = probe
     const socketPolicy = new NativeRelayPolicy(authority, this.policy.host, this.policy.deviceApiVerified, this.policy.budgets.handshakeMs, this.policy.budgets.e2e.maxFrameBytes, this.policy.maxTotalSendBytes)
     const discoveryScope = lanDiscoveryScope(this.policy.pairId, remoteDesktopSpki)
     let dialing: Port | undefined
@@ -148,55 +154,95 @@ export class NativePairedConnectionOwner {
       selectedAddress?.(target, port)
       return socket
     }
-    return {
-      lan: { open: async (signal: NativeSignal): Promise<NativePort> => {
-        if (signal.aborted || this.closed) throw new Error('native LAN retired')
-        if (rendezvous !== undefined) {
-          const budget = Math.max(1, Math.floor(this.policy.budgets.handshakeMs / 5))
-          return this.openPublishedEndpoint(authority, tcpPort, discoveryScope, ports, rendezvous, signal, budget,
-            (target: string, port: number): Promise<NativePort | undefined> => connect(target, port, signal, budget))
-        }
-        const waitMs = inspectNetwork || tailnetAddress !== undefined ? Math.max(1, Math.floor(this.policy.budgets.handshakeMs / 3)) : undefined
-        let local: string | undefined
-        let mesh = tailnetAddress
-        if (inspectNetwork) {
-          const network = await readNativeDirectNetwork(address, tailnetAddress)
-          if (signal.aborted || this.closed) throw new Error('native LAN retired')
-          const wifi = network.wifi
-          if (wifi !== undefined) {
-            const hint = address !== undefined && isIpv4InSubnet(address, wifi.address, wifi.prefixLength) ? address : undefined
-            local = await discoverNativeLanAddress(tcpPort, discoveryScope, ports.primitives, signal, waitMs, wifi) ?? hint
-          }
-          if (!network.mesh) mesh = undefined
-        } else {
-          local = address ?? await discoverNativeLanAddress(tcpPort, discoveryScope, ports.primitives, signal, waitMs)
-        }
-        const target = local ?? mesh
-        if (signal.aborted || this.closed) throw new Error('native LAN retired')
-        if (target === undefined) throw new DeviceConnectionFailure('native-channel', tailnetAddress === undefined ? 'lan-unavailable' : 'mesh-required')
-        const opened = await connect(target, tcpPort, signal)
-        if (opened === undefined) throw new Error('native direct endpoint unavailable')
-        console.info('DSH_CONNECTION_PATH=phone-' + (local === undefined ? 'tailnet' : 'lan'))
+    const signal = probe.signal
+    const direct = async (): Promise<NativePort | undefined> => {
+      if (rendezvous !== undefined) {
+        return this.openPublishedEndpoint(authority, tcpPort, discoveryScope, ports, rendezvous, signal, Math.max(1, Math.floor(probeMs / 3)),
+          (target: string, port: number): Promise<NativePort | undefined> => connect(target, port, signal, Math.max(1, Math.floor(probeMs / 6))))
+      }
+      let local = address
+      if (inspectNetwork || address !== '127.0.0.1') {
+        const wifi = (await readNativeDirectNetwork(address, undefined)).wifi
+        if (wifi === undefined || signal.aborted || this.closed) return undefined
+        const hint = address !== undefined && isIpv4InSubnet(address, wifi.address, wifi.prefixLength) ? address : undefined
+        local = await discoverNativeLanAddress(tcpPort, discoveryScope, ports.primitives, signal, Math.max(1, Math.floor(probeMs / 2)), wifi) ?? hint
+      }
+      return local === undefined ? undefined : connect(local, tcpPort, signal, probeMs)
+    }
+    let timer: number = -1
+    const deadline = new Promise<undefined>(resolve => {
+      timer = setTimeout(() => { probe.abort(); resolve(undefined) }, probeMs)
+    })
+    let socket: NativePort | undefined
+    try { socket = await Promise.race([direct(), deadline]) }
+    catch (error) { void error; /* An unavailable direct transport falls back before peer authentication begins. */ }
+    finally { clearTimeout(timer) }
+    if (socket === undefined || this.closed || signal.aborted) {
+      probe.abort()
+      await Promise.all([dialing?.close(), this.reverse?.close()])
+      if (this.closed) throw new Error('native LAN retired')
+      console.info('DSH_CONNECTION_PATH=phone-relay')
+      return { ports, direct: false }
+    }
+    const opened: NativePort = socket
+    const lan: NativeLanPorts = {
+      lan: { open: async (lifetime: NativeSignal): Promise<NativePort> => {
+        if (this.closed || lifetime.aborted) throw new Error('native LAN retired')
         return opened
-      }, close: async (): Promise<void> => {
-        const results = await Promise.allSettled([dialing?.close(), this.reverse?.close()])
-        if (results.some(value => value.status === 'rejected')) throw new Error('native direct cleanup failed')
-      } },
+      }, close: async (): Promise<void> => { probe.abort(); await Promise.all([dialing?.close(), this.reverse?.close()]) } },
       signer: ports.signer, primitives: ports.primitives, remotePublicSpki: ports.remotePublicSpki, scheduler: ports.scheduler,
       clock: ports.clock, agreement: () => ports.agreement(), diagnostic: ports.diagnostic,
     }
+    if (rendezvous === undefined) console.info('DSH_CONNECTION_PATH=phone-lan')
+    return { ports: lan, direct: true }
+  }
+
+  /** A delayed raw TCP connect cannot claim the desktop's single WebSocket admission. */
+  private async listenerReady(wifi: NativeWifiLink, address: string, port: number, signal: NativeSignal, timeout: number): Promise<boolean> {
+    if (signal.aborted || this.closed) return false
+    const probe = netSocket.constructTCPSocketInstance()
+    try {
+      await probe.bind({ address: wifi.address, family: 1, port: 0 })
+      await wifi.network.bindSocket(probe)
+      if (signal.aborted || this.closed) return false
+      await probe.connect({ address: { address, family: 1, port }, timeout })
+      console.info('DSH_CONNECTION_STAGE=phone-lan-listener-ready')
+      return true
+    } catch (error) {
+      void error
+      console.info('DSH_CONNECTION_STAGE=phone-lan-listener-unavailable')
+      return false
+    } finally { await probe.close() }
   }
 
   private async openPublishedEndpoint(authority: object, port: number, scope: string, ports: NativePorts, trust: NativeEndpointTrust,
     signal: NativeSignal, budget: number, dial: NativeDirectDial): Promise<NativePort> {
     const network = await readNativeDirectNetwork(undefined, undefined)
     if (signal.aborted || this.closed) throw new Error('native LAN retired')
+    if (network.wifi === undefined) throw new Error('native WLAN unavailable')
     let selected: NativePort | undefined
     const options: NativeEndpointSelection = {
-      wifi: network.wifi !== undefined, mesh: network.mesh, discoveryPort: port,
+      wifi: true, mesh: false, discoveryPort: port,
       onWifiSubnet: (address: string): boolean => network.wifi !== undefined && isIpv4InSubnet(address, network.wifi.address, network.wifi.prefixLength),
-      discover: (): Promise<string | undefined> => discoverNativeLanAddress(port, scope, ports.primitives, signal, budget, network.wifi),
+      discover: (): Promise<string | undefined> => discoverNativeLanAddress(port, scope, ports.primitives, signal, Math.max(1, Math.floor(budget / 4)), network.wifi),
       lookup: (): Promise<NativeDeviceEndpoints | null> => this.lookupEndpoints(authority, ports, trust, signal, budget),
+      waitForListener: async (): Promise<boolean> => {
+        if (this.policy.budgets.phoneHeartbeatMs === undefined || signal.aborted || this.closed) return false
+        // The signed offer can arrive just before desktop relay retirement.
+        await new Promise<void>(resolve => {
+          const finish = (): void => {
+            clearTimeout(timer)
+            signal.removeEventListener('abort', finish)
+            resolve()
+          }
+          const timer = setTimeout(finish, Math.max(1, Math.floor(budget / 3)))
+          signal.addEventListener('abort', finish, { once: true })
+        })
+        if (signal.aborted || this.closed) return false
+        const current = (await readNativeDirectNetwork(undefined, undefined)).wifi
+        return !signal.aborted && !this.closed && current !== undefined && network.wifi !== undefined
+          && current.network.netId === network.wifi.network.netId && current.address === network.wifi.address
+      },
       reverse: async (): Promise<boolean> => {
         const wifi = network.wifi
         if (wifi === undefined || signal.aborted || this.closed || this.policy.deviceApiVerified < 20) return false
@@ -206,17 +252,23 @@ export class NativePairedConnectionOwner {
         this.reverse = owner
         selected = await owner.open(signal, budget * 2,
           (offer: NativeReverseOffer, local: NativeSignal): Promise<void> => this.publishReverse(authority, ports, trust, offer, local, budget * 2))
-        if (selected !== undefined) this.currentData = undefined
+        if (selected !== undefined && !signal.aborted && !this.closed) this.currentData = undefined
         return selected !== undefined
       },
       meshCanReach: async (address: string): Promise<boolean> => (await readNativeDirectNetwork(undefined, address)).mesh,
       dial: async (address: string, targetPort: number): Promise<boolean> => {
+        // Discovery already checks the Wi-Fi prefix. Only the paired desktop's signed publication can cross it.
+        if (targetPort !== port || address === '127.0.0.1' || !isDeviceLanEndpoint(address, targetPort)) return false
+        if (this.policy.budgets.phoneHeartbeatMs !== undefined && network.wifi !== undefined) {
+          const ready = await this.listenerReady(network.wifi, address, targetPort, signal, Math.max(1, Math.floor(budget / 2)))
+          if (!ready || signal.aborted || this.closed) return false
+        }
         selected = await dial(address, targetPort)
         return selected !== undefined
       },
     }
     const path = await selectNativePublishedEndpoint(options)
-    if (selected === undefined) throw new Error('native direct endpoint unavailable')
+    if (selected === undefined || signal.aborted || this.closed) throw new Error('native direct endpoint unavailable')
     console.info('DSH_CONNECTION_PATH=phone-' + path)
     return selected
   }
@@ -257,6 +309,7 @@ export class NativePairedConnectionOwner {
   stopNative(authority: object, id: string): Promise<void> { if (authority !== this.authority || this.closed || this.core === undefined) return Promise.resolve(); return this.core.stop(id) }
   closeNative(authority: object): Promise<void> {
     if (authority !== this.authority) throw new Error('native paired close denied'); if (this.closing !== undefined) return this.closing; this.closed = true; let failed: boolean = false
+    this.probe?.abort()
     try { this.signer?.closeNative(authority) } catch (error) { void error; failed = true }
     for (const key of this.agreements) { try { key.close() } catch (error) { void error; failed = true } }
     const core = this.core?.close(), network = Promise.allSettled([...this.ports.map(port => port.close()), this.reverse?.close()])

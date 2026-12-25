@@ -14,6 +14,8 @@ export interface RendererPolicy {
   readonly maxPackets: number
   /** Apply standard guest resize events to the iframe so its owning document can scroll. */
   readonly scrollInDocument?: boolean
+  /** Report the admitted inline height to the owner of the native viewport. */
+  readonly onHeight?: (mount: MobileRichMount, height: number) => void
 }
 /** Receiver registered against a native port identity; approval, host execution and file grants have no methods. */
 export interface NativeRichPort {
@@ -68,7 +70,9 @@ export class BrowserRichRenderer {
           && typeof packet.payload === 'object' && 'height' in packet.payload
           && typeof packet.payload.height === 'number' && Number.isFinite(packet.payload.height)) {
           // Match the standard Rich controller's inline cap and device-scale rounding.
-          this.frame.style.height = `${Math.max(24, Math.min(12000, Math.ceil(packet.payload.height) + 1))}px`
+          const height = Math.max(24, Math.min(12000, Math.ceil(packet.payload.height) + 1))
+          this.frame.style.height = `${height}px`
+          this.policy.onHeight?.(mount, height)
         }
         if (['draft.save', 'action.invoke', 'action.status'].includes(String(packet.type))) {
           this.send('result', { requestId: packet.packetId, ...(packet.type === 'action.status' ? { result } : { receipt: result }) })

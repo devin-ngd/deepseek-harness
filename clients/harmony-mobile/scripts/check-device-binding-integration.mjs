@@ -10,6 +10,7 @@ const cases = new Map([
   ['encrypted', 'new native facade performs actual encrypted'], ['deadline', 'room issuance respects absolute'],
   ['journal', 'admission journal'], ['paired', 'paired startup reuses'], ['panel-recovery', 'phone connection panel resumes a saved pairing'],
   ['lan', 'saved LAN pairing'],
+  ['handover', 'dual listeners issue|saved LAN pairing|reverse WLAN'],
   ['endpoints', 'paired endpoint control'],
   ['reverse', 'reverse WLAN'],
 ])

@@ -9,7 +9,7 @@ const file = ts.createSourceFile('Index.ets', source, ts.ScriptTarget.Latest, tr
 assert.equal(file.parseDiagnostics.length, 0)
 const page = file.statements.find(node => ts.isStructDeclaration(node) && node.name.text === 'Index')
 const names = ['rows', 'selectedTitle', 'openSession', 'receiveView', 'refreshConnectionControls', 'connectable', 'connecting', 'taskActive', 'receiptVisible', 'errorVisible', 'dismissError', 'errorMessage', 'showPage', 'followLatest', 'trackScroll', 'dismissKeyboard', 'canSend', 'composerHint', 'projectTitle', 'manageable', 'sessionTitle', 'running', 'listed', 'inFilter', 'counted', 'groups', 'projectChoices', 'projectCount', 'rowKey', 'toggleGroup', 'emptyLabel', 'age', 'selectedRow', 'selectedArchived', 'rowMenu', 'selectedMenu', 'manageSession', 'createSession', 'openCreation', 'presetOptions', 'modelOptions', 'effortOptions', 'openWorkspace', 'leaveWorkspace', 'workspaceBack', 'discardWorkspaceRich', 'onWorkspaceState']
-const methods = [...names, 'updateMessageRows', 'resetHistoryPull', 'toggleProcess', 'canPullHistory', 'pullHistory'].map(name => page.members.find(node => node.name?.getText(file) === name).getText(file)).join('\n')
+const methods = [...names, 'updateMessageRows', 'updateVisibleMessages', 'richViewport', 'hasFoldedHistory', 'resetHistoryPull', 'toggleProcess', 'canPullHistory', 'pullHistory'].map(name => page.members.find(node => node.name?.getText(file) === name).getText(file)).join('\n')
 const groupClass = file.statements.find(node => ts.isClassDeclaration(node) && node.name?.text === 'SessionGroup').getText(file)
 // `$r`, `Edge`, `ScrollState` and `SymbolGlyphModifier` are ArkUI globals; the stubs return resource names and tags so guards and mappings run under Node.
 const dtoSource = await readFile('harmony/entry/src/main/ets/product/ProductView.ets', 'utf8')
@@ -61,11 +61,11 @@ function fixture() {
   Object.assign(value, { page: page.members.find(node => node.name?.getText(file) === 'page').initializer.text, showSetup: false, showDiagnostics: false, busy: false, failed: false, listMode: 'recent', listFilter: 'active', query: '', collapsed: [], created: [], newSheet: false, networkApproved: false, connectionEnabled: true, connectionHost: 'relay.invalid', scopeEntry: false, routeSummary: '', routeReply: '', logCheckState: '', revokePending: false, identityPending: false, drafts: new Map(), draft: '', lastRequest: '', stickToBottom: true, dismissedError: '', rich: { setMount() {}, close: async () => {}, foreground: async () => {} },
     workspaceState: '', workspaceStartupFailure: '', workspaceRich: false, workspaceRichCloseFailed: false, workspaceViewGeneration: 0, workspaceOpening: false, richCloseGeneration: 0, workspace: { supported: () => false, close: async () => {}, open: async () => {}, viewGeneration: () => 1, selectedSession: () => '', richClose: async () => {}, richDiscard() {}, startupFailure: () => 'unclassified' },
     draftSessionId: '', creation: new ProductCreationOptions(), creationPreset: -1, creationModel: -1, creationEffort: -1,
-    historyRequest: 0, historyRefreshing: false, historyNotice: '', historyAnchorHeight: -1, openingSession: '', expandedProcesses: [], messageRows: new Map(), messageRowRevision: 0,
+    historyRequest: 0, historyRefreshing: false, historyNotice: '', historyAnchorHeight: -1, historyFloor: -1, openingSession: '', expandedProcesses: [], messageRows: new Map(), messageRowRevision: 0,
     creationLoading: false, creationUnavailable: false, creationFailed: false, creationProjectId: '', creationGeneration: 0,
     scroller: { scrollTo(position) { scrolls.push(['top', position.yOffset]) }, scrollEdge(edge) { scrolls.push(['edge', edge]) }, isAtEnd: () => focus.atEnd },
     getUIContext: () => ({ getFocusController: () => ({ clearFocus() { focus.cleared++ } }), getPromptAction: () => ({ showToast(options) { toasts.push(options.message) } }) }),
-    run: operation => operation(),
+    run: operation => operation(), openNotificationSession() {},
     view: { pairing: 'paired', connection: 'disconnected', task: 'idle', selected: '', error: '', sessions: [], projects: [], messages: [], liveText: '', richJson: '', readOnly: false, connectionGeneration: 1, storageRecovery: '' },
     product: { deviceBindingMode: () => true, connectionEnabled: () => true, connectionHost: () => 'relay.invalid', select: async () => {}, manage: async raw => { const intent = JSON.parse(raw); intents.push(intent); return intent.sessionId ?? 'created-1' } },
   })
@@ -82,7 +82,7 @@ function directory(value) {
   return () => value.rows().map(row => row.sessionId)
 }
 
-test('native task processes start folded and open independently within the selected chat', () => {
+test('settled task processes start folded and open independently within the selected chat', () => {
   const { value } = fixture()
   const initial = page.members.find(node => node.name?.getText(file) === 'expandedProcesses')
   assert.equal(initial.initializer.getText(file), '[]')
@@ -95,6 +95,46 @@ test('native task processes start folded and open independently within the selec
   assert.deepEqual(value.expandedProcesses, ['turn-8'])
   value.receiveView({ ...value.view, selected: 'other-chat' })
   assert.deepEqual(value.expandedProcesses, [])
+})
+
+test('a new turn folds retained history and pulling restores the previous card before the new turn', async () => {
+  const { value } = fixture()
+  value.page = 'conversation'
+  const oldCard = { id: 'card-1', seq: 2, role: 'assistant', text: '', richMounted: true }
+  value.receiveView({ ...value.view, selected: 'briefing', connection: 'connected', task: 'completed', turnStartSeq: 1, messages: [oldCard], richJson: 'old mount' })
+  assert.equal(value.richVisible, true)
+  value.historyViewportHeight = 550
+  value.richContentHeight = 110
+  assert.equal(value.richViewport(), 550)
+  const prompt = { id: 'user-2', seq: 5, role: 'user', text: 'Follow up' }
+  const progress = { id: 'assistant-2', seq: 6, role: 'assistant', text: '', processKey: 'turn-2', processText: 'Working', processActive: true }
+  value.receiveView({ ...value.view, task: 'running', turnStartSeq: 4, activeTurn: 2 })
+  assert.deepEqual(value.messagesBeforeRich, [])
+  assert.equal(value.richVisible, false)
+  assert.equal(value.richViewport(), 1)
+  value.receiveView({ ...value.view, messages: [oldCard, prompt, progress], liveText: 'More progress' })
+  assert.deepEqual(value.messagesBeforeRich, [prompt, progress])
+  assert.equal(value.canPullHistory(), true)
+  value.afterHistoryFrame = async () => {}
+  value.product.loadOlder = async () => { throw new Error('Retained rows require no remote page') }
+  await value.pullHistory()
+  assert.equal(value.historyNotice, '')
+  assert.equal(value.richVisible, true)
+  assert.deepEqual(value.messagesBeforeRich, [oldCard])
+  assert.deepEqual(value.messagesAfterRich, [prompt, progress])
+  assert.equal(value.richViewport(), 110)
+  value.richContentHeight = 900
+  assert.equal(value.richViewport(), 550)
+  assert.equal(value.canPullHistory(), false)
+  const revision = value.messageRows.get(progress.id).revision
+  const final = { ...progress, processActive: undefined, richMounted: true }
+  value.receiveView({ ...value.view, task: 'completed', activeTurn: undefined, messages: [{ ...oldCard, richMounted: false }, prompt, final], richJson: 'new mount', liveText: '' })
+  assert.deepEqual(value.messagesBeforeRich.map(row => row.id), [oldCard.id, prompt.id, final.id])
+  assert.deepEqual(value.messagesAfterRich, [])
+  assert.equal(value.richVisible, true)
+  assert.notEqual(value.messageRows.get(final.id).revision, revision)
+  value.receiveView({ ...value.view, selected: 'other-chat', messages: [oldCard] })
+  assert.equal(value.hasFoldedHistory(), false)
 })
 
 test('offline history remains available and the loading indicator waits for the updated frame', async () => {
@@ -127,7 +167,7 @@ function visibleIds(value) {
       for (let child = node, parent = node.parent; parent; child = parent, parent = parent.parent) if (ts.isIfStatement(parent)) guards.unshift({ expression: parent.expression, inverted: child === parent.elseStatement })
       for (const guard of guards) {
         if (!visible) break
-        const selected = Boolean(Function('productConfiguration', 'return (' + guard.expression.getText(file) + ')').call(value, { deviceAutoConnect: false }))
+        const selected = Boolean(Function('productConfiguration', 'return (' + guard.expression.getText(file) + ')').call(value, { deviceAutoConnect: true }))
         visible &&= guard.inverted ? !selected : selected
       }
       if (visible) ids.push(node.arguments[0].text)

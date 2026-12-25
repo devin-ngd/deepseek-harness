@@ -11,6 +11,15 @@ test('native history uses remaining height between a fixed header and a conversa
   assert.deepEqual(auditProductLayout(ts, page), { nativeScrollOwners: 1, pageHeight: '100%', headerHeight: 'intrinsic', viewportHeight: 'remaining', contentHeight: 'intrinsic', keyboardAvoidance: 'RESIZE', wrappedButtonGroups: 8, iconButtons: 12, errorBannerInHeader: true, composerOutsideScroll: true, sendOutsideScroll: true, taskActionsOutsideScroll: true })
 })
 
+test('the single rich surface precedes later messages and the visible live stream', () => {
+  const rich = page.indexOf('ProductRichSurface({ owner: this.rich')
+  const before = page.indexOf('ForEach(this.messagesBeforeRich,')
+  const after = page.indexOf('ForEach(this.messagesAfterRich,')
+  const live = page.indexOf("MessageView({ role: 'assistant', text: this.view.liveText, live: true })")
+  assert.ok(before >= 0 && before < rich && rich < after && after < live)
+  assert.equal(page.match(/ProductRichSurface\(\{/g)?.length, 1)
+})
+
 test('the recorded clipped predecessor is rejected before a candidate can be built', async () => {
   const previous = await readFile('tests/fixtures/product-clipped-page.ets', 'utf8')
   assert.throws(() => auditProductLayout(ts, previous), /fixed header, history and conditional conversation controls/)

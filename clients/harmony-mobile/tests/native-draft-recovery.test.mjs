@@ -10,8 +10,8 @@ assert.ok(start > 0 && end > start)
 const compiled = ts.transpileModule('export class Page { ' + source.slice(start, end) + ' }', { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText
 const { Page } = await import('data:text/javascript;base64,' + Buffer.from(compiled).toString('base64'))
 function fixture() {
-  const value = { view: { selected: '', connectionGeneration: 1 }, draft: '', draftSessionId: '', drafts: new Map(), lastRequest: '', dismissedError: '', newSheet: false, refreshConnectionControls() {}, rich: { setMount() {} } }
-  return { value, publish: (selected, connection = 'connected') => Page.prototype.receiveView.call(value, { selected, connection, connectionGeneration: 1, error: '', richJson: '' }) }
+  const value = { view: { selected: '', connectionGeneration: 1, messages: [] }, draft: '', draftSessionId: '', drafts: new Map(), lastRequest: '', dismissedError: '', newSheet: false, resetHistoryPull() {}, updateMessageRows() {}, updateVisibleMessages() {}, openNotificationSession() {}, refreshConnectionControls() {}, rich: { setMount() {} } }
+  return { value, publish: (selected, connection = 'connected') => Page.prototype.receiveView.call(value, { selected, connection, connectionGeneration: 1, messages: [], error: '', richJson: '' }) }
 }
 
 test('typing across disconnect and reconnect preserves the complete draft and the pending request identity', () => {

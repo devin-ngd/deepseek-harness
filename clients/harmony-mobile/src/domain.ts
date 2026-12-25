@@ -29,7 +29,7 @@ export type MessagePart = { readonly kind: 'text' | 'reasoning'; readonly text: 
 /** Typed subset used by mobile rendering; other accepted events remain opaque journal facts. */
 export interface DecodedEvent { readonly wire: SessionWireEvent; readonly parts?: readonly MessagePart[]; readonly messageId?: string; readonly role?: string }
 /** Stream fragments are process-local, bounded by the domain byte budget, and never establish durable task completion. */
-export interface LiveState { readonly revision: number; readonly attemptId: string | null; readonly nextIndex: number; readonly chunks: readonly JsonValue[]; readonly committedSeq: number | null }
+export interface LiveState { readonly revision: number; readonly attemptId: string | null; readonly startedAfterSeq: number | null; readonly nextIndex: number; readonly chunks: readonly JsonValue[]; readonly committedSeq: number | null }
 /** Snapshot metadata is validated before replacing any current window. */
 export type DomainFrame = { readonly type: 'snapshot'; readonly cursor: number; readonly version: number; readonly seeded: boolean; readonly hasMore: boolean; readonly events: readonly DecodedEvent[]; readonly live: LiveState }
   | { readonly type: 'event'; readonly event: DecodedEvent }
@@ -139,15 +139,16 @@ export function decodeDomain(value: JsonValue, owner: SessionId, limits: DomainL
   let previous: number | undefined
   for (const entry of events) { const seq = entry.wire.seq; if (seq > cursor || previous !== undefined && seq !== previous + 1) throw new TransportError('domain-gap'); previous = seq }
   if (previous !== undefined && previous !== cursor || events.length === 0 && cursor >= 0 && version === SESSION_FORMAT_VERSION) throw new TransportError('domain-gap')
-  let live: LiveState = { revision: -1, attemptId: null, nextIndex: 0, chunks: [], committedSeq: null }
+  let live: LiveState = { revision: -1, attemptId: null, startedAfterSeq: null, nextIndex: 0, chunks: [], committedSeq: null }
   if (frame.assistantStream !== undefined && version === SESSION_FORMAT_VERSION) {
     const baseline = object(frame.assistantStream), revision = integer(baseline.revision)
     live = { ...live, revision }
     if (baseline.activeAttempt !== undefined) {
-      const active = object(baseline.activeAttempt); integer(active.startedAfterSeq, -1); integer(active.turn, 1); integer(active.step, 1)
+      const active = object(baseline.activeAttempt), startedAfterSeq = integer(active.startedAfterSeq, -1)
+      integer(active.turn, 1); integer(active.step, 1)
       if (!Array.isArray(active.stream)) throw new TransportError('domain-invalid')
       active.stream.forEach(chunk => validateChunk(chunk, limits))
-      live = { revision, attemptId: string(active.attemptId, 128), nextIndex: integer(active.nextIndex), chunks: active.stream, committedSeq: null }
+      live = { revision, attemptId: string(active.attemptId, 128), startedAfterSeq, nextIndex: integer(active.nextIndex), chunks: active.stream, committedSeq: null }
     }
   }
   return { type: 'snapshot', cursor, version, seeded: boolean(header.isSeeded), hasMore: boolean(frame.hasMore), events, live }

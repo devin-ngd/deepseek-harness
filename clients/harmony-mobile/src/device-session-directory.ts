@@ -27,14 +27,37 @@ export type DeviceSessionAction = z.output<typeof deviceSessionActionSchema>
 /** Acknowledgement naming the created or changed Session. */
 export const deviceSessionManagedSchema = z.object({ sessionId: identifier }).strict()
 const metadataSchema = z.object({ desktopId: identifier, profileId: z.literal('desktop'), sessions: z.array(deviceSessionRowSchema), projects: z.array(deviceProjectRowSchema).optional() }).strict()
+/** SHA-256 of the desktop's serialized Session and project rows, in unpadded base64url. */
+export const deviceCatalogHashSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/)
+const catalogReplySchema = z.discriminatedUnion('reused', [
+  metadataSchema.extend({ catalogHash: deviceCatalogHashSchema, reused: z.literal(false) }).strict(),
+  z.object({ desktopId: identifier, profileId: z.literal('desktop'), catalogHash: deviceCatalogHashSchema, reused: z.literal(true) }).strict(),
+])
+function directoryOf(value: z.output<typeof metadataSchema>, desktopId: string): DeviceSessionDirectory {
+  if (value.desktopId !== desktopId) throw new Error('device catalogue identity denied')
+  if (new Set(value.sessions.map(row => row.sessionId)).size !== value.sessions.length) throw new Error('device duplicate catalogue row')
+  return { sessions: value.sessions, projects: value.projects ?? null }
+}
 /**
  * @param candidate - decrypted carrier `metadata` result.
  * @param desktopId - desktop the verified channel belongs to.
  * @returns directory with unique Session ids; rejects another desktop's catalogue.
  */
 export function deviceSessionDirectory(candidate: unknown, desktopId: string): DeviceSessionDirectory {
-  const value = metadataSchema.parse(candidate)
-  if (value.desktopId !== desktopId) throw new Error('device catalogue identity denied')
-  if (new Set(value.sessions.map(row => row.sessionId)).size !== value.sessions.length) throw new Error('device duplicate catalogue row')
-  return { sessions: value.sessions, projects: value.projects ?? null }
+  return directoryOf(metadataSchema.parse(candidate), desktopId)
+}
+/** Desktop answer to a `metadata` request that offered a directory hash; `directory` is null when the offered hash still matches. */
+export interface DeviceCatalogReply { readonly catalogHash: string; readonly directory: DeviceSessionDirectory | null }
+/**
+ * @param candidate - decrypted carrier `metadata` result for a request carrying `catalogHash`.
+ * @param desktopId - desktop the verified channel belongs to.
+ * @returns the desktop's current directory hash, with the full directory unless the desktop reports it unchanged.
+ */
+export function deviceCatalogReply(candidate: unknown, desktopId: string): DeviceCatalogReply {
+  const value = catalogReplySchema.parse(candidate)
+  if (value.reused) {
+    if (value.desktopId !== desktopId) throw new Error('device catalogue identity denied')
+    return { catalogHash: value.catalogHash, directory: null }
+  }
+  return { catalogHash: value.catalogHash, directory: directoryOf(value, desktopId) }
 }

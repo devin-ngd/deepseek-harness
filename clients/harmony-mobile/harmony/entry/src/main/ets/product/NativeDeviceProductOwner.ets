@@ -7,12 +7,15 @@ import { NativeDeviceProductFacade, NativeDeviceNetwork, NativeDeviceCrypto, Nat
 import { NativeDeviceLinkPorts, isDeviceLanEndpoint, isDeviceLanPort, isDeviceTailnetAddress } from '../paired/PairedCore'
 import { NativeProductConfiguration, NativeProductPublicStorage } from './NativeProductOwner'
 import { NativeDeviceTrustFile } from './NativeDeviceTrustFile'
-import { NativeEndpointTrust, NativePairedConnectionOwner, NativePairedPolicy, NativeProductCodec } from '../native/NativePairedConnectionOwner'
+import { NativeDevicePath, NativeEndpointTrust, NativePairedConnectionOwner, NativePairedPolicy, NativeProductCodec } from '../native/NativePairedConnectionOwner'
 import { NativeCryptoPrimitives } from '../native/NativeCryptoPrimitives'
+import { cellularRelayReady } from '../native/NativeRelaySocket'
 import { NativeDeviceKeys, NativeDeviceKeyPolicy } from '../native/NativeDeviceKeys'
 import { NativeExistingIdentitySigner } from '../native/NativeExistingIdentitySigner'
 import { NativeCacheFile } from '../native/NativeCacheFile'
 import { ProductView } from './ProductView'
+import { NativePushRegistrationResult } from '../native/NativePushRegistration'
+import { readNativeDirectNetwork } from '../native/NativeDirectNetwork'
 
 class DeviceAuthority { readonly label: string = 'native-device-product' }
 interface DevicePublicSelection { identityAlias: string; audience: string; bindingId: string; desktopPublicSpki: string }
@@ -20,6 +23,7 @@ interface DeviceRoutingSelection { identityAlias: string; audience: string; bind
 interface DeviceCommandPolicy { enabled: boolean; commandPrefix: string }
 interface SavedDeviceScope { key: string; desktopId: string; profileId: string; sessions: string[] }
 interface DevicePreview { desktopId: string }
+interface PushRegisterReplyView { outcome: string }
 class DeviceNetwork implements NativeDeviceNetwork {
   readonly ports: NativeDeviceLinkPorts
   private owner: NativePairedConnectionOwner
@@ -52,6 +56,7 @@ export class NativeDeviceProductOwner {
   private startupStorage: string = ''
   private loaded: boolean = false
   private starting: boolean = false
+  private startFailed: boolean = false
   private automatic: AutomaticConnection | undefined = undefined
   private connectionState: string = 'disconnected'
   private directEndpoint: string = ''
@@ -70,11 +75,11 @@ export class NativeDeviceProductOwner {
   async initialize(context: common.UIAbilityContext, publish: (view: string) => void): Promise<void> { this.filesDir = context.filesDir; await this.start(new NativeDeviceTrustFile(context.filesDir, this.config.publicTrustMaxBytes, 'device-binding-v1', this.recovering), publish) }
   async start(storage: NativeProductPublicStorage, publish: (view: string) => void, routeStorage?: NativeProductPublicStorage): Promise<void> {
     if (this.starting || this.loaded || this.runtime !== undefined) throw new Error('native device product already started')
-    this.closed = false; this.starting = true; this.storage = storage; this.routeStorage = routeStorage === undefined && this.filesDir !== '' ? new NativeDeviceTrustFile(this.filesDir, this.config.publicTrustMaxBytes, 'device-route-v1', this.recovering) : routeStorage; this.publish = publish; const generation = ++this.generation
+    this.closed = false; this.starting = true; this.startFailed = false; this.storage = storage; this.routeStorage = routeStorage === undefined && this.filesDir !== '' ? new NativeDeviceTrustFile(this.filesDir, this.config.publicTrustMaxBytes, 'device-route-v1', this.recovering) : routeStorage; this.publish = publish; const generation = ++this.generation
     this.startupReported = false; this.startupStorage = 'pre-read: ' + this.metadata(storage, 'binding') + '; ' + this.metadata(this.routeStorage, 'history')
     let stage = 'binding-read'
     try { this.raw = await storage.read(this.config.publicTrustMaxBytes); if (this.closed || generation !== this.generation) throw new Error('native device start retired'); this.loaded = true; if (this.raw !== null) this.selection(this.raw); if (this.alias !== '' && this.host !== '') { stage = 'identity-init'; await this.ensureRuntime() } else this.empty() }
-    catch (error) { this.startupError(error as Error, stage); throw new Error('native device preparation failed; original state retained') }
+    catch (error) { this.startFailed = !this.closed; this.startupError(error as Error, stage); throw new Error('native device preparation failed; original state retained') }
     finally { this.starting = false }
   }
   /** Explicit recovery never signs, rewrites record bytes, or admits an old route. */
@@ -105,6 +110,8 @@ export class NativeDeviceProductOwner {
         const publicStore: ProductStorage = { read: async () => this.raw, write: async (next: string): Promise<void> => { await storage.write(next); this.raw = next }, close: () => storage.close() }
         const crypto: NativeDeviceCrypto = { signer: { publicSpki, sign: (bytes: Uint8Array): Promise<Uint8Array> => signer.signNative(authority, bytes) }, primitives: codec }
         const routing = this.config.deviceRoutingTtlMs, lan = this.config.deviceLan
+        const upgrade = this.config.deviceRelayUpgradeMs
+        if (upgrade !== undefined && (!Number.isSafeInteger(upgrade) || upgrade <= 0 || upgrade > this.config.relay.handshakeMs)) throw new Error('invalid relay upgrade deadline')
         const historyPolicy = this.config.deviceHistoryCache
         let historyStorage: DeviceHistoryStorage | undefined
         if (historyPolicy !== undefined && this.filesDir !== '') {
@@ -113,29 +120,50 @@ export class NativeDeviceProductOwner {
             read: (maxBytes: number): Promise<string | null> => file.read(maxBytes), write: (raw: string): Promise<void> => file.write(raw),
             clear: (): Promise<void> => file.clear() }
         }
-        if (lan !== undefined && (!isDeviceLanPort(lan.port) || lan.address !== undefined && !isDeviceLanEndpoint(lan.address, lan.port)
+        if (lan !== undefined && (!isDeviceLanPort(lan.port) || lan.probeMs !== undefined && (!Number.isSafeInteger(lan.probeMs) || lan.probeMs <= 0 || lan.probeMs > 0x7fffffff) || lan.address !== undefined && !isDeviceLanEndpoint(lan.address, lan.port)
           || lan.tailnetAddress !== undefined && !isDeviceTailnetAddress(lan.tailnetAddress)
           || lan.rendezvous === true && (lan.inspectNetwork !== true || lan.address !== undefined || lan.tailnetAddress !== undefined))) throw new Error('native LAN configuration denied')
         if (routing === undefined || !Number.isSafeInteger(routing) || routing <= 0 || routing > 0x7fffffff) throw new Error('native device routing budget missing')
         const runtime = new NativeDeviceProductFacade(authority, JSON.stringify(policy), this.alias, this.host, Date.now() + routing, this.config.relay, publicStore, crypto, { after: (ms: number, callback: () => void): () => void => { const timer = setTimeout(callback, ms); return () => clearTimeout(timer) } }, () => Date.now(), async (raw: string, diagnostic?: (stage: string) => void): Promise<NativeDeviceNetwork> => {
           this.directEndpoint = ''
-          const record = JSON.parse(NativeDeviceProductFacade.routingInput(raw)) as DeviceRoutingSelection, owner = new NativePairedConnectionOwner(authority, new NativePairedPolicy(this.host, record.routeId, this.alias, huks.HuksAuthStorageLevel.HUKS_AUTH_STORAGE_LEVEL_ECE, deviceInfo.sdkApiVersion, this.config.maxCryptoBytes, this.config.maxTotalSendBytes, this.config.relay))
+          const record = JSON.parse(NativeDeviceProductFacade.routingInput(raw)) as DeviceRoutingSelection, owner = new NativePairedConnectionOwner(authority, new NativePairedPolicy(this.host, record.routeId, this.alias, huks.HuksAuthStorageLevel.HUKS_AUTH_STORAGE_LEVEL_ECE, deviceInfo.sdkApiVersion, this.config.maxCryptoBytes, this.config.maxTotalSendBytes, this.config.relay, this.config.deviceRelayUpgradeMs, this.config.deviceRelayFirstFrameMs))
           const endpointTrust: NativeEndpointTrust | undefined = lan?.rendezvous === true ? { epoch: record.epoch, expiresAt: Date.now() + routing } : undefined
           try {
-            const ports: NativeDeviceLinkPorts = lan === undefined
-              ? await owner.acquireDevicePortsNative(authority, record.desktopPublicSpki, diagnostic)
-              : await owner.acquireLanPortsNative(authority, record.desktopPublicSpki, lan.address, lan.port, lan.tailnetAddress, diagnostic, lan.inspectNetwork === true,
+            const path: NativeDevicePath = lan === undefined
+              ? { ports: await owner.acquireDevicePortsNative(authority, record.desktopPublicSpki, diagnostic), direct: false }
+              : await owner.acquireLanPortsNative(authority, record.desktopPublicSpki, lan.address, lan.port, lan.probeMs ?? 1500, diagnostic, lan.inspectNetwork === true,
                 (address: string, port: number): void => { if (!this.closed && generation === this.generation) this.directEndpoint = address + ':' + port.toString() }, endpointTrust)
             if (this.closed || generation !== this.generation) throw new Error('native device network retired')
-            return new DeviceNetwork(ports, owner, authority, lan !== undefined)
+            if (path.direct && this.directEndpoint === '' && lan !== undefined) this.directEndpoint = 'LAN:' + lan.port.toString()
+            return new DeviceNetwork(path.ports, owner, authority, path.direct)
           }
           catch (error) { try { await owner.closeNative(authority) } catch (cleanup) { void cleanup; diagnostic?.('cleanup-failed') }; throw (error as Error) }
-        }, view => { if (!this.closed && generation === this.generation) { const next = JSON.parse(view) as ProductView; if (typeof next.startupDiagnostic === 'string' && next.startupDiagnostic.length > 0) { this.startupReported = true; if (this.config.deviceRecovery !== undefined && (this.storage?.recoveryRequired?.() === true || this.routeStorage?.recoveryRequired?.() === true)) this.recoveryState = 'required' }; next.storageRecoveryAudit = this.recoveryAudit; next.storageRecovery = this.recoveryState; next.startupStorage = this.startupStorage; next.connectionGeneration = generation; this.connectionState = next.connection; this.publish(JSON.stringify(next)) } }, this.config.deviceCatalogRefreshMs === undefined ? 0 : this.config.deviceCatalogRefreshMs, this.routeStorage, this.config.deviceAutoConnect === true || lan !== undefined, this.foregroundSelection, historyStorage)
+        }, view => { if (!this.closed && generation === this.generation) { const next = JSON.parse(view) as ProductView; if (typeof next.startupDiagnostic === 'string' && next.startupDiagnostic.length > 0) { this.startupReported = true; if (this.config.deviceRecovery !== undefined && (this.storage?.recoveryRequired?.() === true || this.routeStorage?.recoveryRequired?.() === true)) this.recoveryState = 'required' }; next.storageRecoveryAudit = this.recoveryAudit; next.storageRecovery = this.recoveryState; next.startupStorage = this.startupStorage; next.connectionGeneration = generation; this.connectionState = next.connection; this.publish(JSON.stringify(next)) } }, this.config.deviceCatalogRefreshMs === undefined ? 0 : this.config.deviceCatalogRefreshMs, this.routeStorage, this.config.deviceAutoConnect === true || lan !== undefined, this.foregroundSelection, historyStorage, this.config.deviceCatalogIdleRefreshMs)
         this.originalSigner = signer; this.runtime = runtime; await runtime.boot()
         if (this.config.deviceAutoConnect === true && !this.closed && generation === this.generation) {
           const retry = this.config.deviceReconnectMs
           if (retry === undefined) throw new Error('device reconnect interval missing')
-          this.automatic = new AutomaticConnection({ available: (): boolean => !this.closed && runtime.bound() && runtime.routeReady(), connected: (): boolean => this.connectionState === 'connected', connect: (): Promise<void> => runtime.connect(true), disconnect: (): Promise<void> => runtime.stopRoute(), failed: (): void => { console.info('DSH_AUTOCONNECT_FAILED') } }, { after: (ms: number, callback: () => void): () => void => { const timer = setTimeout(callback, ms); return () => clearTimeout(timer) } }, retry)
+          this.automatic = new AutomaticConnection({
+            relayAttemptMs: this.config.deviceRelayAttemptMs,
+            relayReady: lan?.inspectNetwork === true && this.config.deviceRelayAttemptMs !== undefined
+              ? (): Promise<boolean> => cellularRelayReady(this.host, Math.min(1200, retry)) : undefined,
+            relayKey: lan?.inspectNetwork === true ? 'relay' : undefined,
+            available: (): boolean => !this.closed && runtime.bound() && runtime.routeReady(),
+            connected: (): boolean => this.connectionState === 'connected',
+            networkKey: async (): Promise<string | undefined> => {
+              if (lan?.inspectNetwork !== true) return undefined
+              try {
+                const wifi = (await readNativeDirectNetwork(lan.address, undefined)).wifi
+                return wifi === undefined ? 'relay' : wifi.network.netId.toString() + '/' + wifi.address
+              } catch (error) {
+                void error // NetworkKit may have no default link during a handover.
+                return undefined
+              }
+            },
+            connect: (): Promise<void> => runtime.connect(true),
+            disconnect: (): Promise<void> => runtime.stopRoute(),
+            failed: (): void => { console.info('DSH_AUTOCONNECT_FAILED') },
+          }, { after: (ms: number, callback: () => void): () => void => { const timer = setTimeout(callback, ms); return () => clearTimeout(timer) } }, retry)
           if (!this.autoStopped) void this.automatic.start().catch((_error: Error) => { console.info('DSH_AUTOCONNECT_FAILED') })
         }
       } catch (error) { if (this.runtime === undefined) signer.closeNative(authority); throw new Error('native device preparation failed; original state retained') }
@@ -149,10 +177,10 @@ export class NativeDeviceProductOwner {
   /** Verified original host disclosure; foreground renewal never preserves network consent. */
   connectionHost(): string {
     if (this.runtime === undefined) return ''
-    const lan = this.config.deviceLan
-    if (lan === undefined) return this.runtime.connectionHost()
-    if (this.connectionState === 'connected' && this.directEndpoint !== '') return this.directEndpoint
-    return (lan.tailnetAddress === undefined && lan.rendezvous !== true ? 'LAN' : 'LAN / Mesh') + ':' + lan.port.toString()
+    const lan = this.config.deviceLan, host = this.runtime.connectionHost()
+    if (lan === undefined || host === '') return host
+    if (this.connectionState === 'connected') return this.directEndpoint || host
+    return 'LAN:' + lan.port.toString() + ' / ' + host
   }
   async previewEnrollment(raw: string): Promise<string> { this.selection(raw); await this.ensureRuntime(); return this.core().previewEnrollment(raw) }
   async signEnrollment(raw: string, compared: boolean): Promise<string> { if (!compared) throw new Error('native original fingerprint comparison required'); this.selection(raw); await this.ensureRuntime(); return this.core().signEnrollment(raw, compared) }
@@ -167,7 +195,15 @@ export class NativeDeviceProductOwner {
     try { const publicSpki = codec.encode(await signer.initializeNative(authority)), credentialId = await codec.credentialId(publicSpki); this.available(); if (generation !== this.generation) throw new Error('native device inspection retired'); this.alias = alias; return JSON.stringify({ identityAlias: alias, publicSpki, credentialId }) }
     finally { signer.closeNative(authority) }
   }
-  async initializeIdentity(alias: string, confirmed: boolean): Promise<string> { if (!confirmed) throw new Error('native original identity inspection denied'); return this.publicIdentity(alias) }
+  async initializeIdentity(alias: string, confirmed: boolean): Promise<string> {
+    this.available()
+    if (!confirmed || this.alias !== '' && this.alias !== alias) throw new Error('native original identity inspection denied')
+    const authority = this.authority, generation = this.generation
+    const keys = new NativeDeviceKeys(new NativeDeviceKeyPolicy(authority, alias, huks.HuksAuthStorageLevel.HUKS_AUTH_STORAGE_LEVEL_ECE, this.config.maxCryptoBytes))
+    await keys.create(authority)
+    if (generation !== this.generation) throw new Error('native identity creation outcome needs local review')
+    return this.publicIdentity(alias)
+  }
   /** @param networkApproved - explicit host decision from the current native page. @returns after fresh connection with the original binding. */
   connect(networkApproved: boolean): Promise<void> { if (this.recovering || this.recoveryState === 'refused' || !networkApproved) return Promise.reject(new Error('device connection not available')); this.autoStopped = false; return this.automatic === undefined ? this.core().connect(networkApproved) : this.automatic.start() }
   previewRoute(raw: string): Promise<string> { return this.core().previewRoute(raw) }
@@ -180,6 +216,16 @@ export class NativeDeviceProductOwner {
   manage(raw: string): Promise<string> { return this.core().manage(raw) }
   creationOptions(): Promise<string> { return this.core().creationOptions() }
   refreshSessions(): Promise<void> { return this.core().refreshSessions() }
+  /** @param token - Push Kit token from the authorized application; forwarded once over the paired carrier and not retained. @returns 'registered' only when the desktop acknowledged storage, 'desktop-offline' when no connection is open, otherwise 'rejected'. */
+  async registerPushToken(token: string): Promise<NativePushRegistrationResult> {
+    if (this.runtime === undefined) return 'desktop-offline'
+    try {
+      const reply = JSON.parse(await this.core().registerPushToken(token)) as PushRegisterReplyView
+      token = ''
+      return reply.outcome === 'registered' ? 'registered' : 'rejected'
+    } catch (error) { void error; token = ''; return 'rejected' }
+  }
+  interaction(raw: string): Promise<string> { return this.core().interaction(raw) }
   workspaceGeneration(): number { return this.core().workspaceGeneration() }
   workspaceContext(): Promise<string> { return this.core().workspaceContext() }
   workspacePrepare(requestId: string, generation: number): Promise<string> { return this.core().workspacePrepare(requestId, generation) }
@@ -192,7 +238,8 @@ export class NativeDeviceProductOwner {
   richRequest(packet: string): Promise<string> { return this.core().richRequest(packet) }
   richRefusal(packet: string): string { return this.core().richRefusal(packet) }
   async revoke(): Promise<void> { this.autoStopped = true; await this.automatic?.stop(); await this.core().revoke() }
-  async foreground(): Promise<void> { await this.closing; if (!this.closed) return; this.closing = undefined; this.loaded = false; this.raw = null; if (this.filesDir === '') throw new Error('native device foreground storage missing'); await this.start(new NativeDeviceTrustFile(this.filesDir, this.config.publicTrustMaxBytes, 'device-binding-v1', this.recovering), this.publish) }
+  /** A start that failed after opening storage (for example while the user keys are still locked) is closed here so the next foreground restarts it. */
+  async foreground(): Promise<void> { await this.closing; if (this.startFailed) { this.startFailed = false; await this.close() }; if (!this.closed) return; this.closing = undefined; this.loaded = false; this.raw = null; if (this.filesDir === '') throw new Error('native device foreground storage missing'); await this.start(new NativeDeviceTrustFile(this.filesDir, this.config.publicTrustMaxBytes, 'device-binding-v1', this.recovering), this.publish) }
   close(): Promise<void> {
     if (this.closing !== undefined) return this.closing
     this.closed = true; this.generation++; const runtime = this.runtime, automatic = this.automatic; this.runtime = undefined; this.automatic = undefined

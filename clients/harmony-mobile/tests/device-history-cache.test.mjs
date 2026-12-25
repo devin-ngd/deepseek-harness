@@ -3,6 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { DeviceHistoryCache, deviceHistoryScope } from '../.build/device-history-cache.js'
+import { SemanticPhone } from '../.build/semantic-phone.js'
 
 const hash = raw => createHash('sha256').update(raw).digest('base64url')
 const record = (seq, text = `message-${seq}`) => ({ type: 'event', event: { seq, type: 'user/message', data: { text } } })
@@ -16,6 +17,27 @@ function fixture() {
     write: async value => { stored = value }, clear: async () => { stored = null } }, async raw => hash(raw))
   return { cache, stored: () => stored }
 }
+
+test('an unprojectable cached preview yields to a fresh opening', async () => {
+  const f = fixture(), history = await f.cache.open('fixture-scope')
+  const owner = { desktopId: 'desktop', deviceId: 'phone', sessionId: 'fixture-session' }
+  const model = () => new SemanticPhone(owner, { maxBytes: 1048576, maxEvents: 256, maxBlocks: 256, maxText: 262144, maxRichBlocks: 8 }, 256)
+  const user = (seq, text) => ({ type: 'event', event: {
+    type: 'user/message', seq, time: seq, surfaceOp: 'append',
+    data: { id: 'message-' + seq, role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] },
+  } })
+  const stale = user(1, 'replacement')
+  stale.event.surfaceOp = { op: 'replace', startSeq: 0, endSeq: 0 }
+  stale.event.sourceEventSeqs = [0]
+  history.expand(opening(1, [stale]))
+  try {
+    assert.equal(history.preview(model()), undefined)
+    history.expand(opening(2, [user(2, 'latest message')]))
+    assert.deepEqual(history.preview(model())?.messages.map(message => message.parts[0].text), ['latest message'])
+  } finally {
+    await f.cache.close()
+  }
+})
 
 test('a new opening retains overlapping earlier records and reuses their pages at the new cursor', async () => {
   const f = fixture(), history = await f.cache.open('fixture-scope')

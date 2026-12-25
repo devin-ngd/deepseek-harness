@@ -20,12 +20,15 @@ export interface MessageView { readonly id: string; readonly seq: number; readon
 export interface PhoneView {
   readonly sessionId: SessionId; readonly desktopId: string; readonly cursor: number; readonly hasMore: boolean; readonly readOnly: boolean
   readonly connection: 'disconnected' | 'connected'; readonly task: 'idle' | 'accepted' | 'running' | 'completed' | 'cancel_requested' | 'cancelled' | 'failed' | 'outcome_unknown' | 'pending_confirmation'
+  /** Latest durable turn boundary and the turn currently executing, when known. */
+  readonly turnStartSeq?: number; readonly activeTurn?: number
   readonly error: string | null; readonly notices: readonly string[]; readonly messages: readonly MessageView[]; readonly liveText: string
   readonly tools: readonly { readonly callId: string; readonly name: string; readonly state: 'running' | 'completed' | 'failed' }[]
   readonly rich: readonly RichSnapshot[]
 }
 interface JournalState { readonly cursor: number; readonly version: number; readonly seeded: boolean; readonly hasMore: boolean; readonly events: readonly DecodedEvent[]; readonly live: LiveState }
-const emptyLive: LiveState = { revision: -1, attemptId: null, nextIndex: 0, chunks: [], committedSeq: null }
+const emptyLive: LiveState = { revision: -1, attemptId: null, startedAfterSeq: null, nextIndex: 0, chunks: [], committedSeq: null }
+const journalEnvelopeBytes = JSON.stringify({ events: [], chunks: [] }).length - 4
 /** Current rich-inline dispatch text is folded only with its generated RPC source and a visible persisted block; this grants no authority. */
 function richDispatch(data: Readonly<Record<string, JsonValue>>, content: readonly MessagePart[], messages: readonly MessageView[]): boolean {
   const source = object(data.source), text = content.length === 1 && content[0]?.kind === 'text' ? content[0].text : null
@@ -41,6 +44,8 @@ function richDispatch(data: Readonly<Record<string, JsonValue>>, content: readon
 export class SemanticPhone {
   private wire: WireCursor
   private journal: JournalState = { cursor: -1, version: SESSION_FORMAT_VERSION, seeded: false, hasMore: false, events: [], live: emptyLive }
+  private eventSize: { readonly events: JournalState['events']; readonly bytes: number } | undefined
+  private chunkSize: { readonly chunks: LiveState['chunks']; readonly bytes: number } | undefined
   private readonly snapshots = new Map<string, RichSnapshot>()
   private connected = false
   private offline = false
@@ -79,7 +84,7 @@ export class SemanticPhone {
         const frame = decoded.frame, revision = frame.revision as number
         if (revision !== next.live.revision + 1) throw new TransportError('domain-live-gap')
         let live: LiveState
-        if (frame.type === 'start') live = { revision, attemptId: frame.attemptId as string, nextIndex: 0, chunks: [], committedSeq: null }
+        if (frame.type === 'start') live = { ...emptyLive, revision, attemptId: frame.attemptId as string, startedAfterSeq: frame.startedAfterSeq as number }
         else {
           if (frame.attemptId !== next.live.attemptId || frame.index !== next.live.nextIndex) throw new TransportError('domain-live-gap')
           if (frame.type === 'chunk') {
@@ -92,12 +97,29 @@ export class SemanticPhone {
         next = { ...next, live }
       }
     }
-    bounded(jsonPayload({ events: next.events.map(entry => entry.wire), chunks: [...next.live.chunks] }), this.limits)
+    this.boundJournal(next, decoded.type === 'assistant-stream' && decoded.frame.type === 'chunk' && next !== this.journal)
     // Stage semantic rendering before committing the transport hint; renderer errors cannot consume an event.
     this.project(next, false)
     this.journal = next; this.wire = nextWire; this.connected = true; this.offline = false
     if (item.kind === 'reset') this.followFailure = null
     return true
+  }
+  private boundJournal(state: JournalState, appended: boolean): void {
+    const encoder = new TextEncoder()
+    let events = this.eventSize
+    if (events?.events !== state.events) {
+      events = { events: state.events, bytes: encoder.encode(JSON.stringify(jsonPayload(state.events.map(entry => entry.wire)))).byteLength }
+      this.eventSize = events
+    }
+    const chunks = state.live.chunks, previous = this.chunkSize
+    let liveBytes: number
+    if (previous?.chunks === chunks) liveBytes = previous.bytes
+    else if (appended && previous?.chunks === this.journal.live.chunks) {
+      const last = chunks[chunks.length - 1]
+      liveBytes = previous.bytes + (chunks.length > 1 ? 1 : 0) + encoder.encode(JSON.stringify(jsonPayload(last))).byteLength
+    } else liveBytes = encoder.encode(JSON.stringify(jsonPayload(chunks))).byteLength
+    if (events.bytes + liveBytes + journalEnvelopeBytes > this.limits.maxBytes) throw new TransportError('domain-too-large')
+    this.chunkSize = { chunks, bytes: liveBytes }
   }
   /** @param value - bounded canonical backwards page in its native-selected envelope. @returns whether older records were appended; live/wire cursors never move backwards. */
   history(value: JsonValue): boolean {
@@ -164,6 +186,9 @@ export class SemanticPhone {
   private project(state: JournalState, offline = this.offline): PhoneView {
     const notices: string[] = [], messages: MessageView[] = [], tools = new Map<string, PhoneView['tools'][number]>()
     let readOnly = state.version !== SESSION_FORMAT_VERSION || offline, task = this.admission, error = this.error
+    let turnStartSeq: number | undefined, activeTurn: number | undefined
+    let beforeTurnBoundary = state.hasMore
+    let assistantSettlementSeq = -1
     if (offline) notices.push('offline-cache')
     if (state.version !== SESSION_FORMAT_VERSION) notices.push('session-version-unsupported')
     if (this.followFailure !== null) { readOnly = true; error = this.followFailure; notices.push('follow-read-only') }
@@ -190,7 +215,16 @@ export class SemanticPhone {
     } else current = new Set(state.events.filter(entry => entry.parts !== undefined).map(entry => entry.wire.seq))
     for (const entry of state.events) {
       const event = entry.wire, data = event.data !== null && typeof event.data === 'object' && !Array.isArray(event.data) ? event.data : {}
-      if (event.type === 'turn/start' && event.seq > this.admissionCut) task = 'running'
+      if (event.type === 'assistant/message' || event.type === 'assistant/attempt') assistantSettlementSeq = event.seq
+      // A paged suffix can start inside a turn. Append-origin messages belong to that turn.
+      if (beforeTurnBoundary && event.type === 'assistant/message' && event.surfaceOp === 'append'
+        && typeof data.turn === 'number' && Number.isSafeInteger(data.turn) && data.turn > 0) activeTurn = data.turn
+      if (event.type === 'turn/start' || event.type === 'turn/end') beforeTurnBoundary = false
+      if (event.type === 'turn/start') {
+        turnStartSeq = event.seq
+        activeTurn = typeof data.turn === 'number' ? data.turn : undefined
+        if (event.seq > this.admissionCut) task = 'running'
+      }
       if (event.type === 'turn/end' && event.seq > this.admissionCut) {
         const reason = object(data.reason)
         switch (reason.kind) {
@@ -201,6 +235,7 @@ export class SemanticPhone {
           default: task = 'outcome_unknown'; notices.push('turn-incomplete'); break
         }
       }
+      if (event.type === 'turn/end' && data.turn === activeTurn) activeTurn = undefined
       if (event.type === 'tool/call') tools.set(String(data.callId), { callId: String(data.callId), name: String(data.name), state: 'running' })
       if (event.type === 'tool/result') {
         const result = object(data.message), callId = String(result.toolCallId), previous = tools.get(callId)
@@ -234,11 +269,16 @@ export class SemanticPhone {
       messages.push({ id: entry.messageId, seq: event.seq, role, ...(turn === undefined ? {} : { turn }), parts: rendered, rich })
     }
     if (this.admission === 'outcome_unknown') task = this.admission
+    else if (!offline && activeTurn !== undefined && task === 'idle') task = 'running'
     let liveText = ''
-    for (const value of state.live.chunks) { const chunk = object(value); if (chunk.type === 'text-delta') liveText += string(chunk.text, this.limits.maxText); else if (chunk.type === 'block-end') { const final = parts([chunk.block!], this.limits); if (liveText === '' && final[0]?.kind === 'text') liveText += final[0].text } }
+    // A durable settlement can arrive before its stream end frame.
+    if (state.live.startedAfterSeq !== null && assistantSettlementSeq <= state.live.startedAfterSeq) {
+      for (const value of state.live.chunks) { const chunk = object(value); if (chunk.type === 'text-delta') liveText += string(chunk.text, this.limits.maxText); else if (chunk.type === 'block-end') { const final = parts([chunk.block!], this.limits); if (liveText === '' && final[0]?.kind === 'text') liveText += final[0].text } }
+    }
     if (liveText.length > this.limits.maxText) throw new TransportError('domain-too-large')
     const inheritedCut = state.events.filter(entry => entry.wire.type === 'session/end-seed' && object(entry.wire.data).inherited === true).at(-1)?.wire.seq
     return { sessionId: this.owner.sessionId, desktopId: this.owner.desktopId, cursor: state.cursor, hasMore: state.hasMore, readOnly, connection: this.connected ? 'connected' : 'disconnected', task, error, notices,
+      ...(turnStartSeq === undefined ? {} : { turnStartSeq }), ...(offline || activeTurn === undefined ? {} : { activeTurn }),
       messages, liveText, tools: [...tools.values()], rich: [...this.snapshots.values()].filter(snapshot => messages.some(message => message.id === snapshot.scope.messageId && message.rich.some(reference => reference.blockId === snapshot.scope.blockId))).map(snapshot => {
         const messageSeq = messages.find(message => message.id === snapshot.scope.messageId)?.seq
         return readOnly || state.seeded && (inheritedCut === undefined || messageSeq === undefined || messageSeq < inheritedCut) ? { ...snapshot, readOnly: true } : snapshot

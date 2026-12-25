@@ -9,12 +9,14 @@ export interface NativeDirectNetwork { wifi?: NativeWifiLink; mesh: boolean }
 export async function readNativeDirectNetwork(lanHint: string | undefined, tailnet: string | undefined): Promise<NativeDirectNetwork> {
   let wifi: NativeWifiLink | undefined
   let mesh = false
+  const active = await connection.getNetCapabilities(await connection.getDefaultNet())
+  if (active.bearerTypes.includes(connection.NetBearType.BEARER_CELLULAR) && !active.bearerTypes.includes(connection.NetBearType.BEARER_WIFI)) return { mesh: false }
   const networks = await connection.getAllNets()
   for (const network of networks) {
     const capabilities = await connection.getNetCapabilities(network)
     const isWifi = capabilities.bearerTypes.includes(connection.NetBearType.BEARER_WIFI)
     const isVpn = capabilities.bearerTypes.includes(connection.NetBearType.BEARER_VPN)
-    if (!isWifi && !isVpn) continue
+    if (!isWifi && (!isVpn || tailnet === undefined)) continue
     const properties = await connection.getConnectionProperties(network)
     if (isWifi && !isVpn) {
       for (const link of properties.linkAddresses) {

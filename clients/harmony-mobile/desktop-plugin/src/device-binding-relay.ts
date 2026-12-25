@@ -12,7 +12,7 @@ import type { LinkConfig } from '../../src/link-protocol.ts'
 import { fields } from '../../src/link-protocol.ts'
 import { jsonPayload } from '../../src/wire.ts'
 import type { JsonValue } from '../../src/upstream.ts'
-import { carrierRequest, deviceFollowRequest, deviceHistoryCursorSchema, deviceOpeningHistory } from '../../src/device-carrier-protocol.ts'
+import { carrierRequest, deviceFollowRequest, deviceHistoryCursorSchema, deviceMetadataRequest, deviceOpeningHistory } from '../../src/device-carrier-protocol.ts'
 import { deviceConnectionTicketSchema, deviceRelayPairId, type DeviceBinding, type DeviceConnectionTicket } from '../../src/device-binding-protocol.ts'
 import { profileRpcCodec } from '../../src/profile-rpc-codec.ts'
 import { DeviceBoundProfileChannel, type DeviceBindingProfileProvider } from './device-binding-profile.ts'
@@ -125,8 +125,12 @@ export class DeviceBindingDesktopRelay implements DesktopRelayLifecycle {
       const data = candidate !== null && typeof candidate === 'object' && 'method' in candidate ? candidate : null
       if (data === null || channel === undefined || binding === undefined) throw new Error('device carrier unavailable')
       if (data.method === 'metadata') {
-        const value = fields(candidate, ['method', 'argument']); if (value.argument !== null) throw new Error('device metadata denied')
-        return { value: jsonPayload({ desktopId: this.plan.desktopId, profileId: 'desktop', sessions: await channel.catalog(), projects: await channel.projects() }) }
+        const offered = deviceMetadataRequest(candidate), sessions = await channel.catalog(), projects = await channel.projects()
+        if (offered === undefined) return { value: jsonPayload({ desktopId: this.plan.desktopId, profileId: 'desktop', sessions, projects }) }
+        const catalogHash = createHash('sha256').update(JSON.stringify([sessions, projects])).digest('base64url')
+        return { value: jsonPayload(catalogHash === offered
+          ? { desktopId: this.plan.desktopId, profileId: 'desktop', catalogHash, reused: true }
+          : { desktopId: this.plan.desktopId, profileId: 'desktop', sessions, projects, catalogHash, reused: false }) }
       }
       if (data.method === 'manage') { const value = fields(candidate, ['method', 'action']); return { value: jsonPayload(await channel.manage(value.action)) } }
       if (data.method === 'creation-options') { fields(candidate, ['method']); return { value: jsonPayload(await channel.creationOptions()) } }

@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { fields, text } from './link-protocol.ts'
 import { jsonPayload } from './wire.ts'
 import type { JsonValue } from './upstream.ts'
+import { deviceCatalogHashSchema } from './device-session-directory.ts'
 /** Older history ends before the first retained event, pinned to the current live cut. */
 export const deviceHistoryCursorSchema = z.object({
   beforeSeq: z.number().int().positive(), throughSeq: z.number().int().nonnegative(),
@@ -16,6 +17,14 @@ export function deviceFollowRequest(candidate: unknown) {
   const value = fields(candidate, offered ? ['route', 'argument', 'resume', 'historyHash'] : ['route', 'argument', 'resume'])
   return { route: value.route, argument: value.argument, resume: value.resume,
     ...(offered ? { historyHash: deviceHistoryHashSchema.nullable().parse(value.historyHash) } : {}) }
+}
+
+/** @param candidate - encrypted `metadata` request. @returns the phone's last directory hash, null when it holds none, or undefined when the phone predates directory reuse. */
+export function deviceMetadataRequest(candidate: unknown): string | null | undefined {
+  const offered = candidate !== null && typeof candidate === 'object' && 'catalogHash' in candidate
+  const value = fields(candidate, offered ? ['method', 'argument', 'catalogHash'] : ['method', 'argument'])
+  if (value.method !== 'metadata' || value.argument !== null) throw new Error('device metadata denied')
+  return offered ? deviceCatalogHashSchema.nullable().parse(value.catalogHash) : undefined
 }
 
 /** @param value - JSON carrier frame. @returns the durable opening records for a reset, or undefined for live events. */

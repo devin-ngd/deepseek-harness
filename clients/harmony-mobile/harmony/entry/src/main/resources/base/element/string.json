@@ -1,5 +1,21 @@
 {
   "string": [
+    { "name": "interaction_sent", "value": "已提交" },
+    { "name": "interaction_stale", "value": "请求已处理或已结束" },
+    { "name": "interaction_denied", "value": "手机应答权限已失效" },
+    { "name": "interaction_invalid", "value": "请检查答案后重试" },
+    { "name": "interaction_unavailable", "value": "暂时无法更新审批和提问，手机会自动重试。若持续失败，请在桌面执行 /feijian-device interaction-status 检查状态" },
+    { "name": "interaction_unauthorized", "value": "手机交互授权未开启，请在桌面根会话执行 /feijian-device interaction-allow，并点击 Allow" },
+    { "name": "interaction_unknown", "value": "提交结果未确认，正在查询请求状态" },
+    { "name": "interaction_pending", "value": "请求仍待处理，可以重新提交" },
+    { "name": "interaction_custom", "value": "填写自定义回答" },
+    { "name": "interaction_reject", "value": "拒绝" },
+    { "name": "interaction_allow_once", "value": "仅允许这次" },
+    { "name": "interaction_arguments_unavailable", "value": "无法完整显示操作参数，请在电脑上处理。" },
+    { "name": "interaction_answer", "value": "提交回答" },
+    { "name": "interaction_approval", "value": "等待授权" },
+    { "name": "interaction_questions", "value": "等待回答" },
+    { "name": "interaction_sending", "value": "正在提交…" },
     {
       "name": "product_process_expand",
       "value": "展开执行过程"
@@ -923,6 +939,62 @@
     {
       "name": "workspace_plugin_hint",
       "value": "留空显示插件列表"
+    },
+    {
+      "name": "push_section",
+      "value": "系统任务通知"
+    },
+    {
+      "name": "push_enable",
+      "value": "开启系统通知并注册推送"
+    },
+    {
+      "name": "push_state_idle",
+      "value": "尚未开启；开启后系统才允许接收任务通知"
+    },
+    {
+      "name": "push_state_authorizing",
+      "value": "正在请求系统通知授权…"
+    },
+    {
+      "name": "push_state_denied",
+      "value": "系统通知已被拒绝；请在系统设置中为本应用开启通知后重试"
+    },
+    {
+      "name": "push_state_registering",
+      "value": "通知已开启，正在向 Push Kit 申请推送令牌并送达已配对电脑…"
+    },
+    {
+      "name": "push_state_registered",
+      "value": "推送已注册；电脑只向本机发送已配对任务的通知"
+    },
+    {
+      "name": "push_state_desktop_offline",
+      "value": "已取得推送令牌，但未连接电脑；连接后重新点击即可送达"
+    },
+    {
+      "name": "push_state_network_unavailable",
+      "value": "网络不可用，无法连接 Push Kit；请检查网络后重试"
+    },
+    {
+      "name": "push_state_not_activated",
+      "value": "Push Kit 未开通或应用标识无效；需在 AppGallery Connect 为该应用开通 Push 服务"
+    },
+    {
+      "name": "push_state_region_blocked",
+      "value": "当前地区不允许获取推送令牌"
+    },
+    {
+      "name": "push_state_device_unsupported",
+      "value": "该设备不支持获取推送令牌"
+    },
+    {
+      "name": "push_state_service_unavailable",
+      "value": "无法连接 Push Kit 服务；请稍后重试"
+    },
+    {
+      "name": "push_state_failed",
+      "value": "推送注册失败；请重试，若持续失败请查看诊断日志"
     }
   ]
 }

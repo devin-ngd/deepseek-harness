@@ -25,7 +25,7 @@ test('native chat preserves prose around a standard Rich marker as collapsed pro
   model.accept(item(snapshot([assistant(0, [{ type: 'text', text }])])))
   assert.deepEqual(model.view.messages[0].rich.map(reference => reference.blockId), ['briefing-block'])
   assert.deepEqual(nativeChatRows(model.view.messages, 'demo-message'), [{
-    id: 'demo-message', role: 'assistant', text: '', processKey: 'turn-1',
+    id: 'demo-message', seq: 0, role: 'assistant', text: '', processKey: 'turn-1', richMounted: true,
     processText: 'Collected observations.\n\n\n\nChecked all measurements.',
   }])
 })
@@ -35,13 +35,53 @@ test('native chat adds a same-turn process disclosure when its earlier page arri
   const process = assistant(0, [{ type: 'text', text: 'Collected observations.' }], 'earlier-message')
   const result = assistant(1, [{ type: 'text', text: '```rich-inline\n{"blockId":"briefing-block"}\n```' }])
   model.accept(item({ ...snapshot([result]), hasMore: true }))
-  assert.deepEqual(nativeChatRows(model.view.messages, 'demo-message'), [{ id: 'demo-message', role: 'assistant', text: '' }])
+  assert.deepEqual(nativeChatRows(model.view.messages, 'demo-message'), [{ id: 'demo-message', seq: 1, role: 'assistant', text: '', richMounted: true }])
   assert.equal(model.history({ protocol: 'dsh-mobile-read/1', sessionId: owner.sessionId,
     throughSeq: 1, beforeSeq: 1, hasMore: false, records: [{ type: 'event', event: process }] }), true)
   assert.deepEqual(nativeChatRows(model.view.messages, 'demo-message'), [{
-    id: 'demo-message', role: 'assistant', text: '', processKey: 'turn-1', processText: 'Collected observations.',
+    id: 'demo-message', seq: 0, role: 'assistant', text: '', processKey: 'turn-1', processText: 'Collected observations.', richMounted: true,
   }])
   assert.equal(model.view.cursor, 1)
+})
+
+test('opening during a turn shows its process when the start is outside the history window', () => {
+  const model = new SemanticPhone(owner, limits, 256)
+  const progress = assistant(5, [{ type: 'reasoning', text: 'Checking inputs' }], 'progress')
+  const answer = assistant(6, [{ type: 'text', text: '```rich-inline\n{"blockId":"active-report"}\n```' }], 'report')
+  const done = evt('turn/end', { turn: 1, reason: { kind: 'completed' } }, 7)
+  const opening = events => ({ ...snapshot(events), hasMore: true })
+  model.accept(item(opening([progress, answer])))
+  assert.equal(model.view.activeTurn, 1)
+  assert.equal(model.view.task, 'running')
+  assert.deepEqual(nativeChatRows(model.view.messages, 'report', model.view.activeTurn), [
+    { id: 'report', seq: 5, role: 'assistant', text: '', processKey: 'turn-1', processText: 'Checking inputs', processActive: true },
+  ])
+
+  const settledRows = [
+    { id: 'report', seq: 5, role: 'assistant', text: '', processKey: 'turn-1', processText: 'Checking inputs', richMounted: true },
+  ]
+  model.accept(item({ type: 'event', event: done }, 1, 'event'))
+  assert.equal(model.view.activeTurn, undefined)
+  assert.equal(model.view.task, 'completed')
+  assert.deepEqual(nativeChatRows(model.view.messages, 'report', model.view.activeTurn), settledRows)
+  const reopened = new SemanticPhone(owner, limits, 256)
+  reopened.accept(item(opening([progress, answer, done])))
+  assert.equal(reopened.view.activeTurn, undefined)
+  assert.deepEqual(nativeChatRows(reopened.view.messages, 'report', reopened.view.activeTurn), settledRows)
+})
+
+test('live fragments share the exact UTF-8 journal budget with retained events', () => {
+  const history = assistant(0, [{ type: 'text', text: '历'.repeat(350) }])
+  const chunk = { type: 'text-delta', index: 0, text: '新'.repeat(300) }
+  const maxBytes = Buffer.byteLength(JSON.stringify({ events: [history], chunks: [chunk, chunk] })) - 1
+  const model = new SemanticPhone(owner, { ...limits, maxBytes }, 16)
+  const live = (frame, cursor) => item({ type: 'assistant-stream', frame: { attemptId: 'probe', revision: cursor, ...frame } }, cursor, 'event')
+  model.accept(item(snapshot([history])))
+  model.accept(live({ type: 'start', startedAfterSeq: 0, turn: 1, step: 2 }, 1))
+  model.accept(live({ type: 'chunk', index: 0, time: 1, chunk }, 2))
+  assert.throws(() => model.accept(live({ type: 'chunk', index: 1, time: 2, chunk }, 3)), { code: 'domain-too-large' })
+  assert.equal(model.view.liveText, chunk.text)
+  assert.equal(model.resume.relayCursor, 2)
 })
 
 test('actual recorded Session projects messages, rich references, tool completion and cancelled turn', () => {
@@ -145,6 +185,21 @@ test('fragmented reasoning does not exhaust the content-block limit before the r
   model.accept(item({ type: 'event', event: evt('turn/end', { turn: 1, reason: { kind: 'completed' } }, 1) }, ++cursor, 'event'))
   assert.equal(model.view.task, 'completed')
   assert.equal(model.view.messages.at(-1).parts.at(-1).text, 'Hello')
+})
+
+test('stream byte accounting admits the exact UTF-8 budget and rejects the next fragment without moving the cursor', () => {
+  const chunk = { type: 'text-delta', index: 0, text: '字"😀'.repeat(10) }
+  const count = 12, chunks = Array(count).fill(chunk)
+  const maxBytes = Buffer.byteLength(JSON.stringify({ events: [], chunks }))
+  const model = new SemanticPhone(owner, { ...limits, maxBytes }, 256)
+  model.accept(item(snapshot([])))
+  model.accept(item({ type: 'assistant-stream', frame: { type: 'start', attemptId: 'a', revision: 1, startedAfterSeq: -1, turn: 1, step: 1 } }, 1, 'event'))
+  const append = index => model.accept(item({ type: 'assistant-stream', frame: { type: 'chunk', attemptId: 'a', revision: index + 2, index, time: 1, chunk } }, index + 2, 'event'))
+  for (let index = 0; index < count; index++) append(index)
+  const cut = model.resume
+  assert.throws(() => append(count), error => error.code === 'domain-too-large')
+  assert.deepEqual(model.resume, cut)
+  assert.equal(model.view.liveText, chunk.text.repeat(count))
 })
 
 test('an active snapshot with many small stream fragments retains its reply and still enforces bytes', () => {

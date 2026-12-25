@@ -11,6 +11,7 @@ export interface NativeEndpointSelection {
   discover: () => Promise<string | undefined>
   lookup: () => Promise<NativeDeviceEndpoints | null>
   reverse?: () => Promise<boolean>
+  waitForListener?: () => Promise<boolean>
   meshCanReach: (address: string) => Promise<boolean>
   dial: (address: string, port: number) => Promise<boolean>
 }
@@ -30,7 +31,13 @@ export async function selectNativePublishedEndpoint(options: NativeEndpointSelec
   if (addresses !== null && options.wifi && addresses.wlan !== null
     && (addresses.wlan !== discovered || addresses.port !== options.discoveryPort)
     && await options.dial(addresses.wlan, addresses.port)) return 'lan'
-  if (options.wifi && options.reverse !== undefined && await options.reverse()) return 'lan-reverse'
+  if (options.wifi && options.reverse !== undefined) {
+    if (await options.reverse()) return 'lan-reverse'
+    if (options.waitForListener !== undefined && await options.waitForListener()) {
+      if (addresses !== null && addresses.wlan !== null && await options.dial(addresses.wlan, addresses.port)) return 'lan'
+      if (await options.reverse()) return 'lan-reverse'
+    }
+  }
   if (!options.mesh) throw new DeviceConnectionFailure('native-channel', 'mesh-required')
   if (addresses === null || addresses.tailnet === null) throw new DeviceConnectionFailure('native-channel', 'endpoints-unavailable')
   if (!await options.meshCanReach(addresses.tailnet)) throw new DeviceConnectionFailure('native-channel', 'mesh-required')

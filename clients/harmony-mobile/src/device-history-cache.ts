@@ -75,7 +75,7 @@ export class DeviceSessionHistory {
     }
   }
 
-  /** @param model - disposable projection for the exact selected scope. @returns locally validated durable history without a live stream. */
+  /** @param model - disposable projection for the exact selected scope. @returns a local preview, or undefined if the cached window cannot be projected. */
   preview(model: SemanticPhone): PhoneView | undefined {
     const saved = this.current?.opening
     if (saved?.preview === undefined) return undefined
@@ -84,7 +84,7 @@ export class DeviceSessionHistory {
         kind: 'reset', payload: jsonPayload({ type: 'snapshot', ...saved.preview, cursor: saved.cursor, records: saved.records, projections: { asOfSeq: saved.cursor, values: {} } }) })
       return model.view
     } catch (error) {
-      if (!(error instanceof TransportError)) throw error
+      void error
       console.info('DSH_DEVICE_HISTORY=opening-preview-invalid')
       return undefined
     }

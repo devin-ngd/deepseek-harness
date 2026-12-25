@@ -19,7 +19,7 @@ export declare class DeviceConnectionFailure extends Error {
 export interface NativeDeviceForegroundSelection { binding: string | null; sessionId: string }
 export interface DeviceHistoryStorage { readonly maxBytes: number; readonly maxSessions: number; read(maxBytes: number): Promise<string | null>; write(raw: string): Promise<void>; clear(): Promise<void> }
 export declare class NativeDeviceProductFacade {
-  constructor(authority: object, policy: string, identityAlias: string, host: string, routingExpiresAt: number, relay: NativeRelayBudgets, storage: ProductStorage, crypto: NativeDeviceCrypto, scheduler: ProductScheduler, clock: () => number, acquire: (registration: string, diagnostic?: (stage: string) => void) => Promise<NativeDeviceNetwork>, publish: (view: string) => void, catalogRefreshMs: number, routeStorage?: ProductStorage, pairedConnection?: boolean, foregroundSelection?: NativeDeviceForegroundSelection, historyStorage?: DeviceHistoryStorage)
+  constructor(authority: object, policy: string, identityAlias: string, host: string, routingExpiresAt: number, relay: NativeRelayBudgets, storage: ProductStorage, crypto: NativeDeviceCrypto, scheduler: ProductScheduler, clock: () => number, acquire: (registration: string, diagnostic?: (stage: string) => void) => Promise<NativeDeviceNetwork>, publish: (view: string) => void, catalogRefreshMs: number, routeStorage?: ProductStorage, pairedConnection?: boolean, foregroundSelection?: NativeDeviceForegroundSelection, historyStorage?: DeviceHistoryStorage, catalogIdleRefreshMs?: number)
   verifyStorageRecovery(expected: string): Promise<string>
   bootStatus(): Promise<void>
   static startupDiagnostic(error: Error, stage: string): string
@@ -45,6 +45,9 @@ export declare class NativeDeviceProductFacade {
   manage(raw: string): Promise<string>
   creationOptions(): Promise<string>
   refreshSessions(): Promise<void>
+  /** JSON { outcome: 'registered' | 'unavailable', epoch? }; the token is forwarded once over the paired carrier and not retained. */
+  registerPushToken(token: string): Promise<string>
+  interaction(raw: string): Promise<string>
   workspaceGeneration(): number
   workspaceContext(): Promise<string>
   workspacePrepare(requestId: string, generation: number): Promise<string>
@@ -61,7 +64,7 @@ export declare class NativeDeviceProductFacade {
 }
 
 /** App-owned automatic saved-device connection; no pairing or task is created. */
-export interface AutomaticConnectionPort { available(): boolean; connected(): boolean; connect(): Promise<void>; disconnect(): Promise<void>; failed(): void }
+export interface AutomaticConnectionPort { readonly relayKey?: string; readonly relayAttemptMs?: number; relayReady?(): Promise<boolean>; available(): boolean; connected(): boolean; networkKey?(): Promise<string | undefined>; connect(): Promise<void>; disconnect(): Promise<void>; failed(): void }
 /** Strict native rich rendering input, independent from Host workspace RPC. */
 export declare function workspaceRichRequest(raw: string, policyJson: string): string
 /** Bounded generated guest JSON; native control notifications are refused. */

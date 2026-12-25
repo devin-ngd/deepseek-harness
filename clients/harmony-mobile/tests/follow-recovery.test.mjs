@@ -18,6 +18,19 @@ function fixture(follow, policy = { mode: 'bounded', maxSegments: 4, maxFailures
   return { core, model, reads, writes, abort, clock, elapse: delta => { now += delta } }
 }
 
+test('the follow observer refreshes rich state for history but not transient text', async () => {
+  const f = fixture(async function* () {
+    yield { ...reset(), payload: { ...reset().payload, assistantStream: { revision: 0 } } }
+    yield wire('event', { type: 'assistant-stream', frame: { type: 'start', attemptId: 'attempt', revision: 1, startedAfterSeq: -1, turn: 1, step: 1 } }, 1)
+    yield wire('event', { type: 'assistant-stream', frame: { type: 'chunk', attemptId: 'attempt', revision: 2, index: 0, time: 2, chunk: { type: 'text-delta', index: 0, text: 'Hello' } } }, 2)
+    yield frame(0, 3)
+  }, { mode: 'once' })
+  const observed = [], views = []
+  for await (const view of f.core.follow(f.abort.signal, value => observed.push(value))) views.push(view)
+  assert.deepEqual(observed, [true, false, false, true])
+  assert.equal(views[2].liveText, 'Hello')
+})
+
 test('read failure diagnostics contain fixed codes and cannot replace the original failure', async t => {
   const messages = [], observer = t.mock.method(console, 'info', message => { messages.push(message) })
   for (const [code, diagnostic] of [['domain-too-large', 'domain-too-large'], ['not-a-diagnostic-code', 'follow-failed']]) {

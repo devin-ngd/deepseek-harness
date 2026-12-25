@@ -24,6 +24,8 @@ import { nodeRelaySocket } from './relay-upgrade.ts'
 export interface DesktopLanAddress {
   readonly address?: string | undefined
   readonly port: number
+  readonly reversePingIntervalMs?: number | undefined
+  readonly pingIntervalMs?: number | undefined
   readonly tailnet?: { readonly localAddress: string; readonly peerAddress: string } | undefined
   readonly rendezvous?: DesktopEndpointInterfaces | undefined
 }
@@ -72,7 +74,7 @@ export async function openDesktopLanPorts(endpoint: DesktopLanAddress, limits: D
   })
   server.on('connection', incoming => {
     if (closing !== undefined || socket !== undefined) { incoming.terminate(); return }
-    socket = boundDesktopControl(nodeRelaySocket(incoming, limits.maxControlFrames), () => incoming.readyState === WebSocket.OPEN, limits)
+    socket = boundDesktopControl(nodeRelaySocket(incoming, limits.maxControlFrames, true, endpoint.pingIntervalMs), () => incoming.readyState === WebSocket.OPEN, limits)
     peer.resolve(socket)
   })
   const failed = () => { peer.reject(new Error('desktop LAN listener unavailable')); socket?.terminate() }
@@ -109,7 +111,7 @@ export async function openDesktopLanPorts(endpoint: DesktopLanAddress, limits: D
   const reverse = async (offer: ReverseLanOffer, signal: AbortSignal): Promise<boolean> => {
     const local = endpoints?.().wlan
     if (local === undefined || local === null || socket !== undefined || closing !== undefined || signal.aborted || offer.port !== address.port) return false
-    const opened = await dialDesktopReverse(offer, local, limits, signal)
+    const opened = await dialDesktopReverse(offer, local, limits, signal, endpoint.reversePingIntervalMs)
     if (opened === undefined) return false
     if (socket !== undefined || closing !== undefined || signal.aborted) {
       opened.port.terminate()

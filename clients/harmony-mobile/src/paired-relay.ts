@@ -7,7 +7,7 @@ import type { CleanupScheduler } from '../integration/connection-lifetime.ts'
 import type { DeviceTransportBinding } from '../integration/device-auth.ts'
 import type { JsonValue } from './upstream.ts'
 /** Local policy is explicit before any native/Node socket or agreement key acquisition. */
-export interface PairedRelayPolicy { readonly maxProofs: number; readonly maxQueuedBytes: number; readonly maxChallengeTtlMs: number; readonly maxRoomTtlMs: number; readonly handshakeMs: number; readonly e2e: E2ELimits }
+export interface PairedRelayPolicy { readonly phoneHeartbeatMs?: number; readonly maxProofs: number; readonly maxQueuedBytes: number; readonly maxChallengeTtlMs: number; readonly maxRoomTtlMs: number; readonly handshakeMs: number; readonly e2e: E2ELimits }
 /** @param policy - explicit local limits. @returns after inert validation, before any transport or timer acquisition. */
 export function validatePairedRelayPolicy(policy: PairedRelayPolicy): void { if (![policy.maxProofs, policy.maxQueuedBytes, policy.maxChallengeTtlMs, policy.maxRoomTtlMs, policy.handshakeMs, ...Object.values(policy.e2e)].every(value => Number.isSafeInteger(value) && value > 0) || policy.e2e.maxFrames > 0xffffffff) throw new Error('invalid paired relay policy') }
 /** Platform-owned identity and transient key acquisition for an encrypted device connection. */

@@ -14,7 +14,7 @@ import { id } from './protocol.ts'
 import { verifyDeviceRoute, type DeviceRoute } from './device-route-protocol.ts'
 import type { ProductConnection } from './paired-product-transport.ts'
 import { deviceSessionActionSchema } from './device-session-directory.ts'
-import { deviceFollowRequest, deviceHistoryCursorSchema } from './device-carrier-protocol.ts'
+import { deviceFollowRequest, deviceHistoryCursorSchema, deviceMetadataRequest } from './device-carrier-protocol.ts'
 import { workspaceRequestSchema } from './workspace-protocol.ts'
 import { parsePushRegister } from './device-push-protocol.ts'
 import { deviceInteractionRequestSchema } from './device-interaction-protocol.ts'
@@ -96,7 +96,9 @@ export class NativeDeviceCore implements ProductConnection {
           this.phase = 'ticket'
           const ticket = await this.client.ticket(this.authority, binding, packet.value, context)
           if (binding !== this.originalBinding || binding.signal.aborted || this.closed) return
-          this.receipt = ticket; this.phase = 'active-channel'; this.stopHandshake(); this.stopTicket = this.ports.scheduler.after(ticket.expiresAt - this.ports.clock(), () => { this.remember('connection-expiry', 'timeout'); this.receipt = undefined; this.report('disconnected'); this.endpoint?.close() }); this.authorizedResolve(); this.report('authorized'); return
+          this.receipt = ticket; this.phase = 'active-channel'; this.stopHandshake(); this.stopTicket = this.ports.scheduler.after(ticket.expiresAt - this.ports.clock(), () => { this.remember('connection-expiry', 'timeout'); this.receipt = undefined; this.report('disconnected'); this.endpoint?.close() })
+          if (this.relayHeartbeat && this.policy.phoneHeartbeatMs !== undefined) this.watchRelay(binding, this.policy.phoneHeartbeatMs)
+          this.authorizedResolve(); this.report('authorized'); return
         }
         throw new Error('native device proof required')
       }
@@ -107,6 +109,24 @@ export class NativeDeviceCore implements ProductConnection {
       binding.signal.addEventListener('abort', () => { if (this.originalBinding === binding && !this.closed) { this.unexpectedClose = true; this.receipt = undefined; this.report('disconnected') } }, { once: true })
     }, state => { if (this.closed) return; if (state === 'failed') this.fail(); else { this.remember(this.phase, 'closed'); this.receipt = undefined; this.authorizedReject(this.firstFailure!); this.report('control-closed') } }, this.lifetime.signal, fact => { this.encryptedFact(fact); ports.diagnostic?.(fact) }, fact => { this.controlFact(fact); if (!('lan' in ports)) ports.controlDiagnostic?.(fact) })
   }
+  private watchRelay(binding: DeviceTransportBinding, interval: number): void {
+    const alive = () => !this.closed && !binding.signal.aborted && binding === this.originalBinding && this.receipt !== undefined
+    let cancel = () => {}
+    const tick = async () => {
+      if (!alive()) return
+      try {
+        await this.active().send({ kind: 'device-relay-heartbeat' })
+        if (alive()) cancel = this.ports.scheduler.after(interval, () => { void tick() })
+      } catch (error) {
+        void error
+        if (alive()) this.fail()
+      }
+    }
+    binding.signal.addEventListener('abort', () => cancel(), { once: true })
+    void tick()
+  }
+  /** @returns whether this connection sends encrypted relay heartbeats after authorization: a paired relay connection with a configured phone heartbeat interval. */
+  get relayHeartbeat(): boolean { return !('lan' in this.ports) && this.route === undefined && this.policy.phoneHeartbeatMs !== undefined }
   /** @returns after the original identity's fresh channel proof, never just broker readiness. */
   ready(): Promise<void> { return this.authorized }
   /** @returns exact local crypto binding; native callers cannot choose its id or remote identity. */
@@ -118,7 +138,7 @@ export class NativeDeviceCore implements ProductConnection {
   /** @param idText - native-owned correlation id. @param raw - native device operation JSON. Session requests carry an explicit route and push registration carries only a token. @returns after encrypted send, never task completion. */
   async request(idText: string, raw: string): Promise<void> {
     const endpoint = this.active(); if (new TextEncoder().encode(raw).length > this.policy.e2e.maxPlaintextBytes) throw new Error('native device packet capacity'); const value = JSON.parse(raw), method = value?.method
-    if (method === 'metadata') { const packet = fields(value, ['method', 'argument']); if (packet.argument !== null) throw new Error('native device metadata denied') }
+    if (method === 'metadata') deviceMetadataRequest(value)
     else if (method === 'select') this.selected(fields(value, ['method', 'route']).route)
     else if (method === 'request') this.selected(fields(value, ['method', 'route', 'argument']).route)
     else if (method === 'history') {

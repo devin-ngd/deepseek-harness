@@ -12,12 +12,15 @@
       "name": "EntryAbility",
       "srcEntry": "./ets/entryability/EntryAbility.ets",
       "description": "$string:module_description",
-      "icon": "$media:app_icon",
+      "icon": "$media:feijian",
       "label": "$string:app_name",
-      "startWindowIcon": "$media:app_icon",
+      "startWindowIcon": "$media:feijian",
       "startWindowBackground": "$color:start_window_background",
       "exported": true,
-      "skills": [{ "entities": ["entity.system.home"], "actions": ["ohos.want.action.home"] }]
+      "skills": [
+        { "entities": ["entity.system.home"], "actions": ["ohos.want.action.home"] },
+        { "actions": ["ohos.want.action.viewData"], "entities": ["entity.system.browsable"], "uris": [{ "scheme": "dsh-attention", "host": "session" }] }
+      ]
     }],
     "requestPermissions": [{ "name": "ohos.permission.INTERNET" }]
   }

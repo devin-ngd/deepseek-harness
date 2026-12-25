@@ -13,7 +13,7 @@ import * as DeviceCommand from '../desktop-plugin/src/device-binding-command.ts'
 import { ControlModel } from '../desktop-plugin/client/control-model.ts'
 import { WindowsCurrentUserProtection } from '../desktop-plugin/src/windows-protection.ts'
 import { FixedIdentityProtection, fixedProtectedIdentity } from './fixed-identity-protection.ts'
-import WebSocket from 'ws'
+import WebSocket, { WebSocketServer } from 'ws'
 import { installFourResponses } from './replay-host.ts'
 import { submitProductForm } from './product-browser.ts'
 import { NativeProductOwner, resetProductSdk, state, sdk, network, context } from '../tests/helpers/product-native-harness.mjs'
@@ -40,6 +40,8 @@ import { id } from '../src/protocol.ts'
 import { fields, MOBILE_LINK_PROTOCOL, parseCommand, text } from '../src/link-protocol.ts'
 import { PROFILE_RPC_CODEC } from '../src/profile-rpc-codec.ts'
 import { deviceFollowRequest } from '../src/device-carrier-protocol.ts'
+import { DeviceProductRpc } from '../src/device-product-rpc.ts'
+import { deviceSessionDirectory } from '../src/device-session-directory.ts'
 import { deviceBindingReplyBytes, deviceRelayPairId } from '../src/device-binding-protocol.ts'
 import { DeviceBindingOwner } from '../desktop-plugin/src/device-binding.ts'
 import { DeviceBindingClient } from '../src/device-binding-client.ts'
@@ -74,6 +76,80 @@ import { DEVICE_REVERSE_SUBPROTOCOL, exchangeReverseLan, type ReverseLanOffer } 
 import { ReverseTcpPort, admitReverseTcp } from '../src/device-reverse-tcp.ts'
 import { dialDesktopReverse } from './desktop-reverse.ts'
 import { openDeviceEndpoint, type DeviceLanPorts } from '../src/device-lan.ts'
+import { openDesktopDeviceEndpoint } from '../desktop-plugin/src/device-listeners.ts'
+
+for (const fault of ['silent', 'unsolicited'] as const) {
+  it('saved LAN pairing accepts matching pongs and disconnects a ' + fault + ' peer', async () => {
+    const server = new WebSocketServer({ host: '127.0.0.1', port: 0 })
+    await once(server, 'listening')
+    const address = server.address()
+    if (address === null || typeof address === 'string') throw new Error('LAN probe test listener unavailable')
+    const accepted = once(server, 'connection')
+    const client = new WebSocket('ws://127.0.0.1:' + address.port, { autoPong: false })
+    const opened = once(client, 'open')
+    const [peer] = await accepted
+    await opened
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const channel = nodeRelaySocket(peer, 1, true, 2000)
+    try {
+      for (let round = 0; round < 3; round++) {
+        const ping = once(client, 'ping'), pong = once(peer, 'pong')
+        vi.advanceTimersByTime(2000)
+        const [nonce] = await ping
+        client.pong(nonce)
+        await pong
+        expect(channel.endFailure).toBeUndefined()
+      }
+      const closed = once(peer, 'close')
+      if (fault === 'silent') vi.advanceTimersByTime(4000)
+      else { client.pong('unexpected'); client.pong('unexpected') }
+      await closed
+      expect(channel.endFailure).toBe(fault === 'silent' ? 'socket-error' : 'control-frame-limit')
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      channel.terminate()
+      client.terminate()
+      vi.useRealTimers()
+      await new Promise<void>(resolve => server.close(() => resolve()))
+    }
+  })
+}
+
+it('saved LAN pairing renews on authenticated traffic and releases a silent peer', async () => {
+  const policy = { maxProofs: 8, maxQueuedBytes: 32768, maxChallengeTtlMs: 3000, maxRoomTtlMs: 10000, handshakeMs: 3000,
+    e2e: { maxFrameBytes: 8192, maxPlaintextBytes: 4096, maxFrames: 64 } }
+  const trust = { pairId: id<'harmony-relay-pair'>('silent-lan-fixture'), epoch: 1, audience: 'relay.example', expiresAt: Date.now() + 60000 }
+  const local = { ...trust, role: 'desktop' as const, credentialId: id<'harmony-device-credential'>(p256CredentialId(desktopKey.publicSpki)) }
+  const ports = await openDesktopLanPorts({ address: '127.0.0.1', port: 0 }, {
+    host: trust.audience, handshakeMs: 3000, maxFrameBytes: 8192, maxBufferedBytes: 32768, maxControlFrames: 8,
+  }, local, desktopKey, phoneKey.publicSpki)
+  const owner = new AbortController(), ready = Promise.withResolvers<void>(), received = Promise.withResolvers<void>()
+  const ended = vi.fn()
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const desktop = openDesktopDeviceEndpoint(local, policy, { listeners: [() => ports], reconnectMs: 1000, peerIdleMs: 18000 },
+    async () => received.resolve(), () => {}, ended, owner.signal)
+  const ws = new WebSocket('ws://127.0.0.1:' + ports.port + DEVICE_LAN_PATH, DEVICE_LAN_PROTOCOL)
+  const remote = nodeRelaySocket(ws, 8)
+  const phone = openDeviceEndpoint({ ...trust, role: 'phone', credentialId: id<'harmony-device-credential'>(p256CredentialId(phoneKey.publicSpki)) }, policy,
+    { lan: { open: async () => remote, close: async () => remote.terminate() }, signer: phoneKey, primitives: nodeE2EPrimitives,
+      remotePublicSpki: desktopKey.publicSpki, clock: Date.now, scheduler: ports.scheduler,
+      agreement: async () => ({ key: freshNodeAgreement(), nonce: Buffer.alloc(32, 3) }) },
+    async () => {}, () => ready.resolve(), () => ready.reject(new Error('phone ended before authentication')), owner.signal)
+  try {
+    await ready.promise
+    vi.advanceTimersByTime(12000)
+    await phone.send({ request: 'catalog' })
+    await received.promise
+    vi.advanceTimersByTime(17999)
+    expect(ended).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
+    expect(ended).toHaveBeenCalledExactlyOnceWith('closed')
+  } finally {
+    vi.useRealTimers()
+    owner.abort()
+    await Promise.all([phone.settled(), desktop.settled()])
+  }
+})
 
 it('reverse WLAN control delivers one signed phone offer to the paired desktop', async () => {
   const authority = {}, source = fixtureSource(), clock = () => 1000
@@ -310,20 +386,70 @@ it('accepts LAN and WSS without Tailnet and rejects a partial Tailnet ACL', asyn
   } finally { await ctx.fiber.dispose() }
 })
 
-it.each(['lan', 'relay', 'both'] as const)('dual listeners issue one original binding ticket over %s', async mode => {
-  const f = await fixture('dual-' + mode)
-  const record = await f.bind(), pairId = deviceRelayPairId(record), expiresAt = Date.now() + 60000
+it.each(['lan', 'relay', 'both'] as const)('dual listeners issue one original binding ticket over %s', async mode => dualListeners(mode))
+it('saved LAN pairing releases a silent relay after encrypted phone heartbeats stop', async () => dualListeners('relay', true))
+async function dualListeners(mode: 'lan' | 'relay' | 'both', heartbeat = false) {
+  const f = await fixture(heartbeat ? 'dual-heartbeat' : 'dual-' + mode)
+  const record = await f.bind(), expiresAt = Date.now() + 60000
   const policy = JSON.parse(await readFile(new URL('../product.config.json', import.meta.url), 'utf8')).relay
+  let phoneFrames = 0, silent = false
+  const relay = memoryRelay(f, record, expiresAt, data => {
+    if (!heartbeat) return
+    const write = data.send
+    data.send = bytes => { phoneFrames++; if (!silent) write(bytes) }
+  })
+  const { crypto, dataPair, relayPorts } = relay
+  const lan = dataPair(), incoming = Promise.withResolvers<FixturePort>()
+  const direct = (role: 'desktop' | 'phone'): DeviceLanPorts => ({ ...crypto(role), lan: {
+    open: async () => { if (role === 'desktop') return incoming.promise; incoming.resolve(lan.server); return lan.client },
+    close: async () => { incoming.resolve(lan.server); lan.server.terminate() },
+  } })
+  const trust = { pairId: relay.pairId, epoch: record.epoch, role: 'desktop' as const, audience: record.audience,
+    credentialId: p256CredentialId(desktopKey.publicSpki), expiresAt }
+  const options = { enabled: true, desktopId: record.desktopId, profileId: 'desktop' }, provider = new DeviceBindingProfileProvider(f.ctx, Date.now)
+  const desktop = new DeviceBindingDesktopRelay(f.owner, provider, { paired: record, desktopId: record.desktopId,
+    isRouteCurrent: async () => true, trust, policy, limits: Desktop.resolveOptions(options, Date.now).limits,
+    openPorts: () => ({ listeners: [() => direct('desktop'), () => relayPorts('desktop')], reconnectMs: 500, ...(heartbeat ? { relayHeartbeatTimeoutMs: 300 } : {}) }) })
+  const issued = vi.spyOn(f.owner, 'authenticate'), phones: NativeDeviceCore[] = []
+  let stop: (() => Promise<void>) | undefined
+  try {
+    stop = await desktop.mount(f.ctx)
+    if (mode !== 'relay') phones.push(new NativeDeviceCore(JSON.stringify(record), expiresAt, policy, direct('phone'), () => {}, () => {}, undefined))
+    if (mode !== 'lan') phones.push(new NativeDeviceCore(JSON.stringify(record), expiresAt, heartbeat ? { ...policy, phoneHeartbeatMs: 50 } : policy, relayPorts('phone'), () => {}, () => {}, undefined))
+    expect(phones.map(phone => phone.relayHeartbeat)).toEqual([...(mode !== 'relay' ? [false] : []), ...(mode !== 'lan' ? [heartbeat] : [])])
+    await Promise.all(phones.map(phone => phone.initialize()))
+    const winner = await Promise.any(phones.map(async phone => { await phone.ready(); return phone }))
+    expect(JSON.parse(winner.ticketJson())).toMatchObject({ bindingId: record.bindingId, epoch: record.epoch })
+    expect(issued).toHaveBeenCalledTimes(1)
+    expect(await f.owner.publicRecord(f.authority)).toEqual(record)
+    if (heartbeat) {
+      const initial = phoneFrames
+      await vi.waitFor(() => expect(phoneFrames - initial).toBeGreaterThan(7), { timeout: 2000 })
+      expect(winner.binding.signal.aborted).toBe(false)
+      silent = true
+      await vi.waitFor(() => expect(desktop.terminalState).toBe('closed'), { timeout: 2000 })
+    }
+  } finally {
+    await Promise.all(phones.map(phone => phone.close()))
+    await stop?.()
+    relay.close(); await provider.close(); await f.close()
+  }
+}
+
+/** @param phoneData - observes or wraps each phone data port before the relay room attaches it. @returns broker-backed in-memory relay carriers for one saved pairing. */
+function memoryRelay(f: Awaited<ReturnType<typeof fixture>>, record: Awaited<ReturnType<typeof f.bind>>, expiresAt: number, phoneData: (port: FixturePort) => void = () => {}) {
+  const pairId = deviceRelayPairId(record)
   const { maxRooms, pairTimeoutMs, maxFrameBytes, maxBufferedBytes, maxFrames, idleTimeoutMs } = hostConfig
   const rooms = new RelayRooms(f.authority, { maxRooms, maxRoomTtlMs: 10000, pairTimeoutMs, maxFrameBytes, maxBufferedBytes, maxFrames, idleTimeoutMs }, Date.now)
   const brokerPolicy = resolveBrokerPolicy({ ...hostConfig.broker, roomTtlMs: 10000, challengeTtlMs: 5000,
     pairs: [{ pairId, epoch: record.epoch, desktopPublicSpki: record.desktopPublicSpki, phonePublicSpki: record.phonePublicSpki, expiresAt, revoked: false }] })
   if (!brokerPolicy.enabled) throw new Error('fixture broker disabled')
   const broker = new RoomBroker(f.authority, rooms, brokerPolicy, record.audience, Date.now, fixtureSource())
+  let agreements = 0
   const crypto = (role: 'desktop' | 'phone') => ({
     signer: role === 'desktop' ? desktopKey : phoneKey, remotePublicSpki: role === 'desktop' ? phoneKey.publicSpki : desktopKey.publicSpki,
     primitives: nodeE2EPrimitives, clock: Date.now, scheduler: { after(ms: number, callback: () => void) { const timer = setTimeout(callback, ms); return () => clearTimeout(timer) } },
-    agreement: async () => ({ key: freshNodeAgreement(), nonce: Buffer.alloc(32, role === 'desktop' ? 1 : 2) }),
+    agreement: async () => ({ key: freshNodeAgreement(), nonce: Buffer.alloc(32, ++agreements) }),
   })
   const dataPair = () => {
     const pair = memoryPorts()
@@ -341,38 +467,13 @@ it.each(['lan', 'relay', 'both'] as const)('dual listeners issue one original bi
     setImmediate(() => { if (!pair.server.closed) broker.attach(pairId, role, pair.server) })
     return { ...crypto(role), control: pair.client, data: async lease => {
       const data = dataPair()
+      if (role === 'phone') phoneData(data.client)
       rooms.claim(lease.receipt.room, role, lease.receipt.token).attach(data.server)
       return data.client
     } }
   }
-  const lan = dataPair(), incoming = Promise.withResolvers<FixturePort>()
-  const direct = (role: 'desktop' | 'phone'): DeviceLanPorts => ({ ...crypto(role), lan: {
-    open: async () => { if (role === 'desktop') return incoming.promise; incoming.resolve(lan.server); return lan.client },
-    close: async () => { incoming.resolve(lan.server); lan.server.terminate() },
-  } })
-  const trust = { pairId, epoch: record.epoch, role: 'desktop' as const, audience: record.audience,
-    credentialId: p256CredentialId(desktopKey.publicSpki), expiresAt }
-  const options = { enabled: true, desktopId: record.desktopId, profileId: 'desktop' }, provider = new DeviceBindingProfileProvider(f.ctx, Date.now)
-  const desktop = new DeviceBindingDesktopRelay(f.owner, provider, { paired: record, desktopId: record.desktopId,
-    isRouteCurrent: async () => true, trust, policy, limits: Desktop.resolveOptions(options, Date.now).limits,
-    openPorts: () => ({ listeners: [() => direct('desktop'), () => relayPorts('desktop')], reconnectMs: 500 }) })
-  const issued = vi.spyOn(f.owner, 'authenticate'), phones: NativeDeviceCore[] = []
-  let stop: (() => Promise<void>) | undefined
-  try {
-    stop = await desktop.mount(f.ctx)
-    if (mode !== 'relay') phones.push(new NativeDeviceCore(JSON.stringify(record), expiresAt, policy, direct('phone'), () => {}, () => {}, undefined))
-    if (mode !== 'lan') phones.push(new NativeDeviceCore(JSON.stringify(record), expiresAt, policy, relayPorts('phone'), () => {}, () => {}, undefined))
-    await Promise.all(phones.map(phone => phone.initialize()))
-    const winner = await Promise.any(phones.map(async phone => { await phone.ready(); return phone }))
-    expect(JSON.parse(winner.ticketJson())).toMatchObject({ bindingId: record.bindingId, epoch: record.epoch })
-    expect(issued).toHaveBeenCalledTimes(1)
-    expect(await f.owner.publicRecord(f.authority)).toEqual(record)
-  } finally {
-    await Promise.all(phones.map(phone => phone.close()))
-    await stop?.()
-    broker.close(); rooms.close(); await provider.close(); await f.close()
-  }
-})
+  return { pairId, crypto, dataPair, relayPorts, close: () => { broker.close(); rooms.close() } }
+}
 
 function routeMemory() { let raw: string | null = null; return { read: async () => raw, write: async (next: string) => { raw = next }, close: async () => {} } }
 function routesFor(f: Awaited<ReturnType<typeof fixture>>, label: string): DeviceRouteOwner { let count = 0; return new DeviceRouteOwner(f.authority, 'desktop', async () => { const value = await f.owner.publicRecord(f.authority); if (value === null) throw new Error('fixture binding absent'); return value }, new CredentialDeviceRouteStorage(f.ctx, f.policy.desktopId, f.policy.deviceId), desktopKey, nodeE2EPrimitives, Date.now, { id: () => label + '-' + ++count, nonce: () => Buffer.alloc(32, count + 40).toString('base64url') }) }
@@ -1344,4 +1445,145 @@ it.each(['fixed', 'discovery'] as const)('saved LAN pairing with %s reads a Sess
       expect(JSON.parse(await app.richRequest(snapshotPacket(mounted()!.mountId)))).toMatchObject({ value: archivedReport })
     }
   } finally { historyPages.mockRestore(); mountRich.mockRestore(); cacheFrames.mockRestore(); olderReads.mockRestore(); catalog.mockRestore(); await app?.close(); await stop?.(); phoneSocket?.terminate(); await f.close() }
+})
+
+it.each(['lan', 'heartbeat'] as const)('saved LAN pairing reuses an unchanged catalogue over %s and backs off idle refreshes only with relay heartbeats', async mode => {
+  const f = await fixture('paired-catalogue-' + mode)
+  const original = DeviceProductRpc.prototype.call
+  type CatalogueLog = { kind: 'timer'; ms: number } | { kind: 'reply'; rpc: DeviceProductRpc; request: Parameters<DeviceProductRpc['call']>[0]; reply: unknown }
+  const log: CatalogueLog[] = []
+  const rpcCall = vi.spyOn(DeviceProductRpc.prototype, 'call').mockImplementation(async function (this: DeviceProductRpc, value, signal) {
+    const reply = await original.call(this, value, signal)
+    if (value.method === 'metadata') log.push({ kind: 'reply', rpc: this, request: value, reply })
+    return reply
+  })
+  const replies = () => log.flatMap(entry => entry.kind === 'reply' ? [entry] : [])
+  const timersAfter = (index: number) => log.slice(index).flatMap(entry => entry.kind === 'timer' ? [entry.ms] : [])
+  const catalogHashOf = (value: unknown) => value !== null && typeof value === 'object' && 'catalogHash' in value ? value.catalogHash : undefined
+  const catalogDelays = new Set([37, 74, 148, 296])
+  const idleDelays = mode === 'heartbeat' ? [37, 74, 148, 296] : [37, 37, 37, 37]
+  const scheduler = { after: (ms: number, callback: () => void) => { const timer = setTimeout(callback, ms); return () => clearTimeout(timer) } }
+  const recording = { after: (ms: number, callback: () => void) => { if (catalogDelays.has(ms)) log.push({ kind: 'timer', ms }); return scheduler.after(ms, callback) } }
+  let app: NativeDeviceProductFacade | undefined, stop: (() => Promise<void>) | undefined
+  let phoneSocket: WebSocket | undefined, memory: ReturnType<typeof memoryRelay> | undefined
+  try {
+    const binding = await f.bind(), saved = JSON.stringify(binding)
+    await f.ctx.sessionController.create({ sessionId: id<'SessionId'>('catalogue-existing'), cwd: f.world })
+    const base = JSON.parse(await readFile(new URL('../product.config.json', import.meta.url), 'utf8'))
+    const expiresAt = Date.now() + 900000, policy = base.relay
+    const socketLimits = { host: binding.audience, handshakeMs: policy.handshakeMs, maxFrameBytes: policy.e2e.maxFrameBytes, maxBufferedBytes: policy.maxQueuedBytes, maxControlFrames: 64 }
+    const trust = { pairId: deviceRelayPairId(binding), epoch: binding.epoch, role: 'desktop' as const, audience: binding.audience,
+      credentialId: id<'harmony-device-credential'>(binding.desktopCredentialId), expiresAt }
+    const options = { enabled: true, desktopId: binding.desktopId, profileId: 'desktop', journalMode: 'create' as const, snapshotMaxMessages: 3 }
+    const spec = Desktop.resolveOptions(options, Date.now)
+    const provider = new DeviceBindingProfileProvider(f.ctx, Date.now)
+    await f.ctx.plugin(Desktop, options)
+    memory = mode === 'heartbeat' ? memoryRelay(f, binding, expiresAt) : undefined
+    const relayCarrier = memory
+    let boundPort = 0, acquisitions = 0
+    const mount = () => new DeviceBindingDesktopRelay(f.owner, provider, {
+      paired: binding, desktopId: binding.desktopId, isRouteCurrent: async () => await f.storage.read() === saved, trust, policy, limits: spec.limits,
+      // The relay case keeps peerIdleMs below the longest idle poll, so only encrypted heartbeats keep it open.
+      openPorts: relayCarrier !== undefined ? () => ({ listeners: [() => relayCarrier.relayPorts('desktop')], reconnectMs: 500, peerIdleMs: 250, relayHeartbeatTimeoutMs: 2000 }) : async () => {
+        const ports = await openDesktopLanPorts({ address: '127.0.0.1', port: 0 }, socketLimits, trust, desktopKey, phoneKey.publicSpki)
+        boundPort = ports.port
+        return ports
+      },
+    })
+    let latest: { connection?: string; sessions?: Array<{ sessionId: string }> } = {}
+    const makeApp = (catalogRefreshMs: number, catalogIdleRefreshMs: number) => new NativeDeviceProductFacade(f.native, JSON.stringify({ ...base.core, enabled: true }),
+      binding.identityAlias, binding.audience, expiresAt, { ...policy, phoneHeartbeatMs: 50 }, { read: async () => saved,
+        write: async () => { throw new Error('saved pairing attempted to replace its record') }, close: async () => {} },
+      { signer: phoneKey, primitives: nodeE2EPrimitives }, recording, Date.now, async () => {
+        acquisitions++
+        if (relayCarrier !== undefined) return { ports: relayCarrier.relayPorts('phone'), open: async () => {}, authenticated: () => {}, close: async () => {} }
+        const close = async () => { phoneSocket?.terminate() }
+        return { ports: { signer: phoneKey, primitives: nodeE2EPrimitives, remotePublicSpki: desktopKey.publicSpki, scheduler, clock: Date.now,
+          agreement: async () => ({ key: freshNodeAgreement(), nonce: Buffer.alloc(32, acquisitions) }),
+          lan: { open: async signal => {
+            signal.throwIfAborted()
+            phoneSocket = new WebSocket('ws://127.0.0.1:' + boundPort + DEVICE_LAN_PATH, DEVICE_LAN_PROTOCOL, { perMessageDeflate: false })
+            return nodeRelaySocket(phoneSocket, 64)
+          }, close } }, open: async () => {}, authenticated: () => {}, close }
+      }, view => { latest = JSON.parse(view) }, catalogRefreshMs, undefined, true, undefined, undefined, catalogIdleRefreshMs)
+    expect(() => makeApp(37, 36)).toThrow('native device catalogue interval denied')
+    app = makeApp(37, 296)
+    await app.boot()
+    let relay = mount()
+    stop = await relay.mount(f.ctx)
+    await app.connect(true)
+    expect(latest.connection).toBe('connected')
+
+    await expect.poll(() => replies().length, { timeout: 10000 }).toBeGreaterThanOrEqual(5)
+    const [opening, ...quiet] = replies().slice(0, 5)
+    const openingHash = catalogHashOf(opening!.reply)
+    expect(opening!.request).toEqual({ method: 'metadata', argument: null, catalogHash: null })
+    expect(opening!.reply).toMatchObject({ desktopId: binding.desktopId, reused: false, catalogHash: expect.any(String), sessions: expect.any(Array) })
+    for (const entry of quiet) {
+      expect(entry.request).toEqual({ method: 'metadata', argument: null, catalogHash: openingHash })
+      expect(entry.reply).toEqual({ desktopId: binding.desktopId, profileId: 'desktop', catalogHash: openingHash, reused: true })
+    }
+    expect(timersAfter(0).slice(0, 4)).toEqual(idleDelays)
+
+    const added = id<'SessionId'>('catalogue-added'), beforeChange = replies().length
+    await f.ctx.sessionController.create({ sessionId: added, cwd: f.world })
+    await expect.poll(() => latest.sessions?.some(row => row.sessionId === added), { timeout: 10000 }).toBe(true)
+    const changed = replies().slice(beforeChange).find(entry => catalogHashOf(entry.reply) !== openingHash)
+    expect(changed?.request).toEqual({ method: 'metadata', argument: null, catalogHash: openingHash })
+    expect(changed?.reply).toMatchObject({ reused: false, sessions: expect.arrayContaining([expect.objectContaining({ sessionId: added })]) })
+    await expect.poll(() => timersAfter(log.indexOf(changed!))[0], { timeout: 10000 }).toBe(37)
+
+    await expect.poll(() => timersAfter(log.indexOf(changed!)).at(-1), { timeout: 10000 }).toBe(idleDelays.at(-1))
+    const beforeRefresh = log.length
+    await app.refresh()
+    expect(timersAfter(beforeRefresh)).toContain(37)
+
+    const legacy = await original.call(opening!.rpc, { method: 'metadata', argument: null })
+    expect(legacy).not.toHaveProperty('catalogHash')
+    expect(deviceSessionDirectory(legacy, binding.desktopId).sessions.some(row => row.sessionId === added)).toBe(true)
+    expect(relay.terminalState).not.toBe('closed')
+
+    await app.stopRoute()
+    await expect.poll(() => relay.terminalState, { timeout: 10000 }).toBe('closed')
+    await stop(); relay = mount(); stop = await relay.mount(f.ctx)
+    const beforeReconnect = replies().length
+    await app.connect(true)
+    const reopened = replies()[beforeReconnect]
+    expect(reopened?.rpc).not.toBe(opening!.rpc)
+    expect(reopened?.request).toEqual({ method: 'metadata', argument: null, catalogHash: expect.any(String) })
+    expect(reopened?.reply).toMatchObject({ reused: true, catalogHash: catalogHashOf(reopened?.request) })
+    expect(reopened?.reply).not.toHaveProperty('sessions')
+    expect(latest.sessions?.some(row => row.sessionId === added)).toBe(true)
+    expect(acquisitions).toBe(2)
+  } finally { rpcCall.mockRestore(); await app?.close(); await stop?.(); phoneSocket?.terminate(); memory?.close(); await f.close() }
+})
+
+it('reverse WLAN heartbeats require a matching response and do not enter encrypted delivery', async () => {
+  const fromPhone: Uint8Array[] = []
+  const received: Uint8Array[] = []
+  const phone = new ReverseTcpPort(8192, 32768, bytes => fromPhone.push(bytes), () => 0, () => {})
+  let releases = 0
+  const desktop = new ReverseTcpPort(8192, 32768, bytes => phone.receive(bytes), () => 0, () => { releases++ })
+  const lifetime = new AbortController()
+  const accepting = admitReverseTcp(phone, 'fixture', 'phone', lifetime.signal)
+  const dialing = admitReverseTcp(desktop, 'fixture', 'desktop', lifetime.signal)
+  expect(await accepting).toBe(true)
+  desktop.receive(fromPhone.shift()!)
+  expect(await dialing).toBe(true)
+  phone.onFrame(bytes => received.push(bytes))
+  desktop.onFrame(bytes => received.push(bytes))
+  desktop.probe('1'.repeat(32))
+  const reply = fromPhone.shift()!
+  desktop.receive(reply.subarray(0, 3))
+  desktop.receive(reply.subarray(3))
+  expect(received).toEqual([])
+  desktop.probe('2'.repeat(32))
+  expect(releases).toBe(0)
+  const encrypted = new TextEncoder().encode('ping:' + '2'.repeat(32))
+  desktop.send(encrypted)
+  expect(received).toEqual([encrypted])
+  desktop.receive(reply)
+  desktop.probe('3'.repeat(32))
+  expect(releases).toBe(1)
+  phone.terminate()
 })

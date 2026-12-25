@@ -2,6 +2,8 @@
 import { z } from 'zod'
 import type { SessionCreationOptions } from './session-creation.ts'
 import type { WorkspaceRequest } from './workspace-protocol.ts'
+import type { PushRegisterReply } from './device-push-protocol.ts'
+import type { DeviceInteractionRequest } from './device-interaction-protocol.ts'
 import { DeviceConnectionFailure, deviceConnectionFailure, type DeviceConnectionDiagnostic, type DeviceConnectionStage } from './device-connection-diagnostic.ts'
 import type { DeviceTransportBinding } from '../integration/device-auth.ts'
 import type { DeviceBindingClient } from './device-binding-client.ts'
@@ -28,6 +30,10 @@ export interface DeviceProductSessionConnection {
   workspace?(request: WorkspaceRequest, ticket: DeviceConnectionTicket, signal?: AbortSignal): Promise<unknown>
   /** Optional list management; absent adapters, and desktops whose directory has no projects, reject management. @returns affected Session id. */
   manage?(action: DeviceSessionAction, ticket: DeviceConnectionTicket): Promise<string>
+  /** Delivers the phone's Push Kit token to the desktop under the authenticated binding; absent adapters leave the token undelivered. @returns the desktop's bounded acknowledgement. */
+  registerPush?(token: string, signal?: AbortSignal): Promise<PushRegisterReply>
+  /** Executes an interaction against the exact current Session selection. */
+  interaction?(request: DeviceInteractionRequest, signal: AbortSignal): Promise<unknown>
   select(route: DeviceSessionRoute, ticket: DeviceConnectionTicket, publish: (value: string) => void, lifetime: AbortSignal, row: DeviceSessionRow): Promise<DeviceSessionSelection>
   close(): Promise<void>
 }
@@ -126,6 +132,29 @@ export class DeviceBoundMobileProduct {
     this.current(connection, ticket)
     const result = await connection.workspace(request, ticket, signal)
     this.current(connection, ticket)
+    return result
+  }
+  /** @param authority - native push owner. @param token - opaque Push Kit token from the authorized application; it is not retained here. @returns the desktop acknowledgement only while the original connection generation remains current. */
+  async registerPush(authority: object, token: string): Promise<PushRegisterReply> {
+    this.local(authority)
+    const connection = this.connection, ticket = this.ticket
+    if (connection === undefined || ticket === undefined || connection.registerPush === undefined) throw new Error('device push registration unavailable')
+    this.current(connection, ticket)
+    const reply = await connection.registerPush(token)
+    this.current(connection, ticket)
+    return reply
+  }
+  /** @param authority - native UI owner. @param request - operation for the currently selected Session. @returns acknowledgement while the same selection remains live. */
+  async interaction(authority: object, request: DeviceInteractionRequest): Promise<unknown> {
+    this.local(authority)
+    const connection = this.connection, ticket = this.ticket, selection = this.selection, lifetime = this.selectionLifetime
+    if (connection === undefined || ticket === undefined || selection === undefined || lifetime === undefined
+      || this.state.selected?.sessionId !== request.sessionId || connection.interaction === undefined) throw new Error('device interaction unavailable')
+    this.current(connection, ticket)
+    lifetime.signal.throwIfAborted()
+    const result = await connection.interaction(request, lifetime.signal)
+    this.current(connection, ticket)
+    lifetime.signal.throwIfAborted()
     return result
   }
   /** @param authority - native workspace owner. @returns the current local connection generation, never a remote authorization token. */

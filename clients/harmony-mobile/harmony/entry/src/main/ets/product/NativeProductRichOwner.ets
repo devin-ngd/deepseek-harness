@@ -6,7 +6,10 @@ import { NativeAssets } from '../native/NativeAssets'
 /** HTML receives only the scoped rich request/refusal port, never device binding or session selection. */
 export interface NativeProductRichPort { richRequest(packet: string): Promise<string>; richRefusal(packet: string): string }
 const DOCUMENT: string = 'https://product.dsh.invalid/rich'
-interface OwnedMount { mountId: string }
+interface OwnedMount { mountId: string; snapshot: OwnedSnapshot }
+interface OwnedSnapshot { scope: OwnedScope }
+interface OwnedScope { renderRevision: number }
+interface ContentHeight { kind: string; mountId: string; renderRevision: number; height: number }
 interface RendererTransportLimits { maxPending: number; maxPacketBytes: number }
 interface RendererLimits { transport: RendererTransportLimits }
 /** UI owner keeps task/trust methods outside the Web document and revokes its port on navigation/background. */
@@ -18,6 +21,7 @@ export class NativeProductRichOwner {
   private port: webview.WebMessagePort | undefined = undefined
   private html: string = ''
   private mount: string = ''
+  private ownedMount: OwnedMount | undefined = undefined
   private sentMount: string | undefined = undefined
   private ready: boolean = false
   private closed: boolean = false
@@ -28,7 +32,8 @@ export class NativeProductRichOwner {
   private mountGeneration: number = 0
   private maxPending: number
   private maxPacketBytes: number
-  constructor(product: NativeProductRichPort, policyJson: string) { this.product = product; this.policyJson = policyJson; const limits = JSON.parse(policyJson) as RendererLimits; this.maxPending = limits.transport.maxPending; this.maxPacketBytes = limits.transport.maxPacketBytes; if (![this.maxPending, this.maxPacketBytes].every(value => Number.isSafeInteger(value) && value > 0)) throw new Error('native rich limits denied') }
+  private readonly reportHeight: (height: number) => void
+  constructor(product: NativeProductRichPort, policyJson: string, reportHeight: (height: number) => void = (_height: number): void => {}) { this.product = product; this.policyJson = policyJson; this.reportHeight = reportHeight; const limits = JSON.parse(policyJson) as RendererLimits; this.maxPending = limits.transport.maxPending; this.maxPacketBytes = limits.transport.maxPacketBytes; if (![this.maxPending, this.maxPacketBytes].every(value => Number.isSafeInteger(value) && value > 0)) throw new Error('native rich limits denied') }
   initialize(context: common.UIAbilityContext): void { this.assets = new NativeAssets(context) }
   attached(): void {
     if (this.assets === undefined || this.closed) return; webview.WebviewController.setWebDebuggingAccess(false); webview.WebCookieManager.putAcceptCookieEnabled(false); webview.WebCookieManager.putAcceptThirdPartyCookieEnabled(false)
@@ -38,11 +43,27 @@ export class NativeProductRichOwner {
   }
   bind(url: string): void {
     if (this.closed || this.port !== undefined || this.controller.getUrl() !== DOCUMENT || url !== DOCUMENT && !this.exactData(url)) return; this.html = ''; const ports = this.controller.createWebMessagePorts(false); if (ports.length !== 2) throw new Error('native rich port denied'); const port = ports[0], generation = ++this.generation; this.port = port
-    port.onMessageEvent((raw: webview.WebMessage) => { if (this.closed || generation !== this.generation || this.port !== port || typeof raw !== 'string') return; if (new util.TextEncoder().encodeInto(raw).length > this.maxPacketBytes || this.work.size >= this.maxPending) { this.failed = true; void this.close().catch((error: Error) => { void error }); return }; if (raw === '{"kind":"rich.ready"}') { this.ready = true; this.flush(); return }; if (raw === '{"kind":"rich.failed"}') { void this.close().catch((error: Error) => { void error }); return }; const mountGeneration = this.mountGeneration, operation = this.product.richRequest(raw).then((reply: string) => { if (!this.closed && this.port === port && generation === this.generation && mountGeneration === this.mountGeneration) port.postMessageEvent(reply) }).catch((error: Error) => { void error; if (this.closed || generation !== this.generation || mountGeneration !== this.mountGeneration) return; try { port.postMessageEvent(this.product.richRefusal(raw)) } catch (replyError) { void replyError; this.failed = true; void this.close().catch((cleanupError: Error) => { void cleanupError }) } }); this.work.add(operation); void operation.finally(() => this.work.delete(operation)) })
+    port.onMessageEvent((raw: webview.WebMessage) => { if (this.closed || generation !== this.generation || this.port !== port || typeof raw !== 'string') return; if (new util.TextEncoder().encodeInto(raw).length > this.maxPacketBytes || this.work.size >= this.maxPending) { this.failed = true; void this.close().catch((error: Error) => { void error }); return }; if (raw === '{"kind":"rich.ready"}') { this.ready = true; this.flush(); return }; if (raw === '{"kind":"rich.failed"}') { void this.close().catch((error: Error) => { void error }); return }; if (raw.startsWith('{"kind":"rich.resize",')) { this.resize(raw); return }; const mountGeneration = this.mountGeneration, operation = this.product.richRequest(raw).then((reply: string) => { if (!this.closed && this.port === port && generation === this.generation && mountGeneration === this.mountGeneration) port.postMessageEvent(reply) }).catch((error: Error) => { void error; if (this.closed || generation !== this.generation || mountGeneration !== this.mountGeneration) return; try { port.postMessageEvent(this.product.richRefusal(raw)) } catch (replyError) { void replyError; this.failed = true; void this.close().catch((cleanupError: Error) => { void cleanupError }) } }); this.work.add(operation); void operation.finally(() => this.work.delete(operation)) })
     this.controller.postMessage('{"protocol":"harmony-product-rich/1","policy":' + this.policyJson + '}', [ports[1]], 'https://product.dsh.invalid')
   }
   private exactData(url: string): boolean { if (this.html.length === 0) return false; const comma = url.indexOf(','), metadata = url.substring(0, comma).toLowerCase(); if (comma < 0 || comma > 80) return false; const payload = url.substring(comma + 1); if (metadata === 'data:text/html;charset=utf-8;base64' || metadata === 'data:text/html;base64') { const expected = new util.Base64Helper().encodeToStringSync(new util.TextEncoder().encodeInto(this.html)); return payload === expected || payload === encodeURIComponent(expected) }; if (metadata !== 'data:text/html;charset=utf-8' && metadata !== 'data:text/html') return false; try { return decodeURIComponent(payload) === this.html } catch (error) { void error; return false } }
-  setMount(mount: string): void { const previous = this.mount === '' ? '' : (JSON.parse(this.mount) as OwnedMount).mountId, next = mount === '' ? '' : (JSON.parse(mount) as OwnedMount).mountId; if (previous !== next) this.mountGeneration++; this.mount = mount; this.flush() }
+  private resize(raw: string): void {
+    const mount = this.ownedMount
+    if (mount === undefined) return
+    let notice: ContentHeight
+    try { notice = JSON.parse(raw) as ContentHeight } catch (error) { void error; return }
+    if (notice.kind === 'rich.resize' && notice.mountId === mount.mountId && notice.renderRevision === mount.snapshot.scope.renderRevision
+      && Number.isSafeInteger(notice.height) && notice.height >= 24 && notice.height <= 12000) this.reportHeight(notice.height)
+  }
+  setMount(mount: string): void {
+    if (this.mount === mount) return
+    const previous = this.ownedMount, next = mount === '' ? undefined : JSON.parse(mount) as OwnedMount
+    if (previous?.mountId !== next?.mountId) this.mountGeneration++
+    if (previous?.mountId !== next?.mountId || previous?.snapshot.scope.renderRevision !== next?.snapshot.scope.renderRevision) this.reportHeight(0)
+    this.ownedMount = next
+    this.mount = mount
+    this.flush()
+  }
   private flush(): void { if (this.closed || !this.ready || this.port === undefined || this.sentMount === this.mount) return; this.sentMount = this.mount; this.port.postMessageEvent(this.mount === '' ? '{"kind":"rich.clear"}' : '{"kind":"rich.mount","mount":' + this.mount + '}') }
   allow(url: string, main: boolean): boolean { return !this.closed && (main ? url === DOCUMENT || !this.ready && url === 'about:blank' || this.exactData(url) : url === 'about:blank' || url === 'about:srcdoc') }
   navigation(url: string): void { if (!this.allow(url, true)) void this.close() }
@@ -53,5 +74,5 @@ export class NativeProductRichOwner {
     this.closed = false; this.closing = undefined
     if (this.controller.getAttachState() === webview.ControllerAttachState.ATTACHED) this.attached()
   }
-  close(): Promise<void> { if (this.closing !== undefined) return this.closing; this.closed = true; this.ready = false; this.generation++; const port = this.port; this.port = undefined; this.mount = ''; this.sentMount = undefined; this.html = ''; try { port?.close() } catch (error) { void error; this.failed = true }; this.closing = (async () => { const results = await Promise.allSettled(this.work); this.work.clear(); if (this.failed || results.some(result => result.status === 'rejected')) throw new Error('native rich cleanup failed') })(); return this.closing }
+  close(): Promise<void> { if (this.closing !== undefined) return this.closing; this.closed = true; this.ready = false; this.generation++; const port = this.port; this.port = undefined; this.mount = ''; this.ownedMount = undefined; this.reportHeight(0); this.sentMount = undefined; this.html = ''; try { port?.close() } catch (error) { void error; this.failed = true }; this.closing = (async () => { const results = await Promise.allSettled(this.work); this.work.clear(); if (this.failed || results.some(result => result.status === 'rejected')) throw new Error('native rich cleanup failed') })(); return this.closing }
 }

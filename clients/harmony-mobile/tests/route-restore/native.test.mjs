@@ -9,7 +9,7 @@ const ts = await productLayoutParser(), source = await readFile('harmony/entry/s
 const file = ts.createSourceFile('Index.ets', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.ETS, productParseOptions)
 assert.equal(file.parseDiagnostics.length, 0)
 const page = file.statements.find(node => ts.isStructDeclaration(node) && node.name.text === 'Index')
-const methods = ['refreshConnectionControls', 'receiveView', 'connectable'].map(name => page.members.find(member => member.name?.getText(file) === name).getText(file)).join('\n')
+const methods = ['refreshConnectionControls', 'receiveView', 'connectable', 'openNotificationSession'].map(name => page.members.find(member => member.name?.getText(file) === name).getText(file)).join('\n')
 const javascript = ts.transpileModule('export class Page { ' + methods + ' }', { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText
 const { Page } = await import('data:text/javascript;base64,' + Buffer.from(javascript).toString('base64'))
 const canConnect = Function('return ' + productButtonActions(ts, source).find(row => row.id === 'product-connect').enabled)
@@ -21,7 +21,7 @@ async function fixture(t) {
   api.state.aliases.add(value.identityAlias); api.sdk.files.set(bindingFile, { bytes: Buffer.from(raw) })
   const config = { ...base, deviceBindingMode: true, deviceRoutingTtlMs: 86400000, deviceCatalogRefreshMs: 5000, core: undefined, corePolicyJson: JSON.stringify({ ...base.core, enabled: true }) }
   const owner = new api.NativeDeviceProductOwner(config), views = [], pageState = new Page()
-  Object.assign(pageState, { product: owner, networkApproved: false, connectionEnabled: false, connectionHost: '', view: { selected: '', richJson: '', connectionGeneration: 0 }, drafts: new Map(), draft: '', lastRequest: '', dismissedError: '', rich: { setMount() {} }, busy: false })
+  Object.assign(pageState, { product: owner, networkApproved: false, connectionEnabled: false, connectionHost: '', view: { selected: '', richJson: '', messages: [], connectionGeneration: 0 }, resetHistoryPull() {}, updateMessageRows() {}, updateVisibleMessages() {}, drafts: new Map(), draft: '', lastRequest: '', dismissedError: '', rich: { setMount() {} }, busy: false })
   const publish = text => { const view = JSON.parse(text); pageState.receiveView(view); views.push({ view, routeReadyAtPublish: owner.connectionEnabled() }) }
   t.after(async () => { await owner.close(); assert.equal(api.sdk.fds.size, 0); assert.equal(api.network.requests.length, 0); assert.equal(api.state.calls.includes('create'), false); assert.equal(api.sdk.files.get(bindingFile).bytes.toString(), raw) })
   await owner.initialize(api.context(), publish)
@@ -29,6 +29,16 @@ async function fixture(t) {
   const signedOffer = { ...offer, signature: p.encode(await api.desktopKey.sign(api.deviceRouteOfferBytes(offer))) }
   return { owner, views, pageState, sign: () => owner.signRoute(JSON.stringify(signedOffer), true), last: () => views.at(-1) }
 }
+
+test('manual connection discloses the paired fallback host and the connected view shows the selected path', () => {
+  const owner = new api.NativeDeviceProductOwner({ ...base, deviceLan: { port: 17847 } })
+  owner.runtime = { connectionHost: () => 'relay.example' }
+  assert.equal(owner.connectionHost(), 'LAN:17847 / relay.example')
+  owner.connectionState = 'connected'
+  assert.equal(owner.connectionHost(), 'relay.example')
+  owner.directEndpoint = '192.168.1.8:17847'
+  assert.equal(owner.connectionHost(), '192.168.1.8:17847')
+})
 
 test('foreground publishes restored route readiness after verifying retained signed history', async t => {
   const f = await fixture(t)
@@ -62,4 +72,18 @@ test('invalid retained history never publishes a paired ready route', async t =>
   assert.equal(f.owner.connectionEnabled(), false); assert.equal(f.last().view.error, 'device-route-history-unavailable')
   assert.equal(f.views.some(v => v.routeReadyAtPublish), false)
   assert.equal(api.sdk.files.get(historyFile).bytes.toString(), '{invalid-history')
+})
+
+test('a foreground whose key access fails restarts on the next foreground instead of staying unstarted', async t => {
+  const f = await fixture(t); await f.sign()
+  const retained = api.sdk.files.get(historyFile).bytes.toString()
+  await f.owner.close(); f.views.length = 0
+  api.state.aliases.delete('fixture-original-phone')
+  await assert.rejects(f.owner.foreground())
+  assert.equal(f.owner.connectionEnabled(), false); assert.equal(f.last().view.error, 'device-binding-unavailable')
+  api.state.aliases.add('fixture-original-phone')
+  await f.owner.foreground()
+  assert.equal(f.owner.connectionEnabled(), true)
+  assert.equal(f.last().view.pairing, 'paired'); assert.equal(f.last().view.connection, 'disconnected')
+  assert.equal(api.sdk.files.get(historyFile).bytes.toString(), retained)
 })

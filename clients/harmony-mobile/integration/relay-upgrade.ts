@@ -1,5 +1,6 @@
 /** Shared Node/ws upgrade adapter. It owns no listener, Session, DSH service, private key, persistence or provisioning endpoint. */
 import { WebSocketServer, type WebSocket } from 'ws'
+import { randomBytes } from 'node:crypto'
 import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { RelayRooms, type RelaySocket, type RelaySocketFailure } from './relay-core.ts'
@@ -8,8 +9,8 @@ import { RELAY_MAX_MESSAGE_FRAGMENTS, RELAY_PATH, RELAY_SUBPROTOCOL } from './re
 export interface RelayUpgradePolicy { readonly publicHost: string; readonly maxFrameBytes: number; readonly maxControlFrames: number; readonly nativeOrigin: RelayNativeOrigin }
 /** Browser origins remain denied unless a deployment explicitly selects the fixed NetworkKit phone handshake. */
 export type RelayNativeOrigin = 'deny' | 'networkkit-v1'
-/** @param ws - maintained server WebSocket. @param maxControlFrames - explicit ping/pong lifetime cap. @param applicationBinary - data uses opaque binary; control uses bounded JSON text. @returns common owned port; no metadata is logged. */
-export function nodeRelaySocket(ws: WebSocket, maxControlFrames: number, applicationBinary = true): RelaySocket {
+/** @param ws - maintained server WebSocket. @param maxControlFrames - lifetime cap for unsolicited control frames. @param applicationBinary - data uses opaque binary; control uses bounded JSON text. @param pingIntervalMs - optional LAN probe interval and reply deadline. @returns common owned port; no metadata is logged. */
+export function nodeRelaySocket(ws: WebSocket, maxControlFrames: number, applicationBinary = true, pingIntervalMs?: number): RelaySocket {
   let endFailure: RelaySocketFailure | undefined
   const fail = (reason: RelaySocketFailure) => { endFailure ??= reason; ws.terminate() }
   ws.on('error', error => {
@@ -19,7 +20,22 @@ export function nodeRelaySocket(ws: WebSocket, maxControlFrames: number, applica
   })
   let controlFrames = 0
   const control = () => { if (++controlFrames > maxControlFrames) fail('control-frame-limit') }
-  ws.on('ping', control); ws.on('pong', control)
+  ws.on('ping', control)
+  if (pingIntervalMs === undefined) ws.on('pong', control)
+  else {
+    let pending: Buffer | undefined
+    ws.on('pong', (payload: Buffer) => {
+      if (pending !== undefined && pending.equals(payload)) pending = undefined
+      else control()
+    })
+    const probe = setInterval(() => {
+      if (ws.readyState !== ws.OPEN) return
+      if (pending !== undefined) { fail('socket-error'); return }
+      pending = randomBytes(16)
+      ws.ping(pending, false, error => { if (error != null) fail('socket-send-failed') })
+    }, pingIntervalMs)
+    ws.once('close', () => clearInterval(probe))
+  }
   return { get bufferedAmount() { return ws.bufferedAmount }, get endFailure() { return endFailure }, onFrame(callback) {
     const listener = (data: Buffer | ArrayBuffer | Buffer[], binary: boolean) => { const bytes = Array.isArray(data) ? Buffer.concat(data) : data instanceof ArrayBuffer ? new Uint8Array(data) : data; try { callback(bytes, binary) } catch (error) { void error; ws.terminate() } }
     ws.on('message', listener); return () => { ws.off('message', listener) }

@@ -6,6 +6,10 @@ import { PairedRelayFailure } from '../../src/paired-relay.ts'
 export interface DeviceListeners {
   readonly listeners: readonly (() => DeviceLinkPorts | Promise<DeviceLinkPorts>)[]
   readonly reconnectMs: number
+  /** Only enable for phones sending periodic authenticated requests on both carriers. */
+  readonly peerIdleMs?: number | undefined
+  /** Activated only after the first encrypted heartbeat from a paired relay phone. */
+  readonly relayHeartbeatTimeoutMs?: number | undefined
 }
 
 type EndpointArgs = Parameters<typeof openDeviceEndpoint>
@@ -15,9 +19,12 @@ export function openDesktopDeviceEndpoint(trust: EndpointArgs[0], policy: Endpoi
   const controllers = ports.listeners.map(() => new AbortController())
   let selected: AbortController | undefined, active: DeviceEndpoint | undefined
   let closed = false
+  let peerTimer: NodeJS.Timeout | undefined
+  let heartbeatActive = false
   const finish = (state: 'failed' | 'closed') => {
     if (closed) return
     closed = true
+    clearTimeout(peerTimer)
     lifetime.removeEventListener('abort', close)
     for (const controller of controllers) controller.abort()
     notice(state)
@@ -35,12 +42,25 @@ export function openDesktopDeviceEndpoint(trust: EndpointArgs[0], policy: Endpoi
       try {
         carrier = await acquire()
         if (signal.aborted) return
+        const relay = !('lan' in carrier)
         endpoint = openDeviceEndpoint(trust, policy, carrier, async packet => {
-          if (!signal.aborted && selected === controller) await received(packet)
+          if (signal.aborted || selected !== controller) return
+          if (relay && packet !== null && typeof packet === 'object' && !Array.isArray(packet)
+            && 'kind' in packet && packet.kind === 'device-relay-heartbeat' && Object.keys(packet).length === 1) {
+            if (!heartbeatActive && ports.relayHeartbeatTimeoutMs !== undefined) {
+              clearTimeout(peerTimer)
+              peerTimer = setTimeout(close, ports.relayHeartbeatTimeoutMs)
+              heartbeatActive = true
+            } else peerTimer?.refresh()
+            return
+          }
+          peerTimer?.refresh()
+          await received(packet)
         }, (binding, connection, expiresAt) => {
           if (signal.aborted || binding.signal.aborted || selected !== undefined) return
           selected = controller
           active = endpoint
+          if (ports.peerIdleMs !== undefined) peerTimer = setTimeout(close, ports.peerIdleMs)
           for (const other of controllers) if (other !== controller) other.abort()
           binding.signal.addEventListener('abort', close, { once: true })
           ready(binding, connection, expiresAt)

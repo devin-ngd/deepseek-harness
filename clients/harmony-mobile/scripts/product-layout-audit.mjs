@@ -137,7 +137,11 @@ export function auditProductLayout(ts, source) {
   assert.equal(resize, true, 'The keyboard must resize the page viewport')
   let scrollCount = 0, composer = false, taskActions = false, send = false, history = false, errorBanner = false, wrappedGroups = 0, iconButtons = 0
   walk(ts, build.body, node => {
-    if (ts.isCallExpression(node) && node.expression.getText(file) === 'ForEach' && node.arguments[0]?.getText(file) === 'this.view.messages') { assert.ok(within(node, scroll.node), 'History must remain scrollable'); history = true }
+    if (ts.isCallExpression(node) && node.expression.getText(file) === 'ForEach'
+      && ['this.view.messages', 'this.messagesBeforeRich', 'this.messagesAfterRich'].includes(node.arguments[0]?.getText(file))) {
+      assert.ok(within(node, scroll.node), 'History must remain scrollable')
+      history = true
+    }
     if (!ts.isEtsComponentExpression(node)) return
     const name = node.expression.text, modifiers = attributes(ts, node, file), parents = ancestors(ts, node)
     if (name === 'Scroll') scrollCount++

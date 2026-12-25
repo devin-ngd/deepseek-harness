@@ -6,7 +6,7 @@ import { NativeProductRichPort } from './NativeProductRichOwner'
 import { ProductView, ProductProject, ProductSession, ProductMessage, ProductPairingPreview } from './ProductView'
 
 export interface NativeDeviceRecoveryPolicy { bindingId: string; epoch: number; desktopCredentialId: string; credentialId: string; identityAlias: string; retiredRoutes: string[] }
-export interface NativeProductConfiguration { deviceRecovery?: NativeDeviceRecoveryPolicy; deviceBindingMode?: boolean; deviceAutoConnect?: boolean; deviceReconnectMs?: number; deviceRoutingTtlMs?: number; deviceCatalogRefreshMs?: number; enabled: boolean; approvedHost: string; identityAlias: string; deviceApiVerified: number; maxCryptoBytes: number; maxTotalSendBytes: number; publicTrustMaxBytes: number; corePolicyJson: string; relay: NativeRelayBudgets }
+export interface NativeProductConfiguration { deviceRecovery?: NativeDeviceRecoveryPolicy; deviceBindingMode?: boolean; deviceAutoConnect?: boolean; deviceReconnectMs?: number; deviceRoutingTtlMs?: number; deviceCatalogRefreshMs?: number; deviceCatalogIdleRefreshMs?: number; enabled: boolean; approvedHost: string; identityAlias: string; deviceApiVerified: number; maxCryptoBytes: number; maxTotalSendBytes: number; publicTrustMaxBytes: number; corePolicyJson: string; relay: NativeRelayBudgets }
 export interface NativeProductStorageMetadata { file: string; size: number; lock: string; held: boolean }
 export interface NativeProductPublicStorage extends ProductStorage { inspect?(): NativeProductStorageMetadata; recoveryRequired?(): boolean }
 

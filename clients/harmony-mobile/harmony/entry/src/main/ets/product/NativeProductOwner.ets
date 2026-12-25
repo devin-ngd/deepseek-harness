@@ -12,13 +12,14 @@ import { NativeExistingIdentitySigner } from '../native/NativeExistingIdentitySi
 import { NativeCryptoPrimitives } from '../native/NativeCryptoPrimitives'
 import { NativeFailure } from '../native/NativeFailure'
 import { NativeDeviceProductOwner } from './NativeDeviceProductOwner'
+import { NativePushRegistrationResult } from '../native/NativePushRegistration'
 import { NativeProductRichPort } from './NativeProductRichOwner'
 import { NativeWorkspaceProduct } from './NativeWorkspaceProduct'
 /** Deployment inputs must be supplied locally; device API 0 keeps the source app inactive. */
 export interface NativeDeviceRecoveryPolicy { bindingId: string; epoch: number; desktopCredentialId: string; credentialId: string; identityAlias: string; retiredRoutes: string[] }
-export interface NativeDeviceLanAddress { address?: string; port: number; tailnetAddress?: string; inspectNetwork?: boolean; rendezvous?: boolean }
+export interface NativeDeviceLanAddress { address?: string; port: number; probeMs?: number; tailnetAddress?: string; inspectNetwork?: boolean; rendezvous?: boolean }
 export interface NativeDeviceHistoryPolicy { maxBytes: number; maxSessions: number }
-export interface NativeProductConfiguration { deviceRecovery?: NativeDeviceRecoveryPolicy; deviceBindingMode?: boolean; deviceAutoConnect?: boolean; deviceReconnectMs?: number; deviceRoutingTtlMs?: number; deviceCatalogRefreshMs?: number; deviceLan?: NativeDeviceLanAddress; deviceHistoryCache?: NativeDeviceHistoryPolicy; enabled: boolean; approvedHost: string; identityAlias: string; deviceApiVerified: number; maxCryptoBytes: number; maxTotalSendBytes: number; publicTrustMaxBytes: number; corePolicyJson: string; relay: NativeRelayBudgets }
+export interface NativeProductConfiguration { deviceRecovery?: NativeDeviceRecoveryPolicy; deviceBindingMode?: boolean; deviceAutoConnect?: boolean; deviceReconnectMs?: number; deviceRelayAttemptMs?: number; deviceRelayUpgradeMs?: number; deviceRelayFirstFrameMs?: number; deviceRoutingTtlMs?: number; deviceCatalogRefreshMs?: number; deviceCatalogIdleRefreshMs?: number; deviceLan?: NativeDeviceLanAddress; deviceHistoryCache?: NativeDeviceHistoryPolicy; enabled: boolean; approvedHost: string; identityAlias: string; deviceApiVerified: number; maxCryptoBytes: number; maxTotalSendBytes: number; publicTrustMaxBytes: number; corePolicyJson: string; relay: NativeRelayBudgets }
 interface GrantRecord { credentialId: string }
 interface PairedRecord { pairId: string; audience: string; credentialId: string; desktopCredentialId: string; grant: GrantRecord }
 interface PublicRecord { identityAlias: string; desktopPublicSpki: string; paired: PairedRecord }
@@ -213,6 +214,12 @@ export class NativeProductOwner implements NativeProductRichPort, NativeWorkspac
   manage(raw: string): Promise<string> { if (this.device === undefined) return Promise.reject(new Error('device list management required')); return this.device.manage(raw) }
   creationOptions(): Promise<string> { if (this.device === undefined) return Promise.reject(new Error('device creation choices required')); return this.device.creationOptions() }
   refreshSessions(): Promise<void> { if (this.device === undefined) return Promise.reject(new Error('device directory required')); return this.device.refreshSessions() }
+  /** @returns 'registered' only when the desktop acknowledged storage; 'desktop-offline' when the paired device has no open connection. */
+  registerPushToken(token: string): Promise<NativePushRegistrationResult> { if (this.device === undefined) return Promise.resolve('desktop-offline'); return this.device.registerPushToken(token) }
+  interaction(raw: string): Promise<string> {
+    if (this.device === undefined) return Promise.resolve('{"enabled":false,"items":[]}')
+    return this.device.interaction(raw)
+  }
   workspaceGeneration(): number { if (this.device === undefined) throw new Error('device workspace required'); return this.device.workspaceGeneration() }
   workspaceContext(): Promise<string> { if (this.device === undefined) return Promise.reject(new Error('device workspace required')); return this.device.workspaceContext() }
   workspacePrepare(requestId: string, generation: number): Promise<string> { if (this.device === undefined) return Promise.reject(new Error('device workspace required')); return this.device.workspacePrepare(requestId, generation) }

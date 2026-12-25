@@ -12,8 +12,10 @@ import { ProductView, ProductProject, ProductSession, ProductMessage, ProductPai
 import { productConfiguration } from '../product/ProductConfiguration'
 import { NativeLifecycle } from '../native/NativeLifecycle'
 import { NativeDiagnostics } from '../native/NativeDiagnostics'
+import { NativePushRegistration, NativePushStatus } from '../native/NativePushRegistration'
 import { TaskState, taskLabel, taskTone } from '../components/TaskState'
 import { MessageView } from '../components/MessageView'
+import { InteractionPanel } from '../components/InteractionPanel'
 
 @Extend(Button) function primaryAction() { .type(ButtonType.Capsule).constraintSize({ minHeight: 44 }).fontSize(15).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_on_accent')).backgroundColor($r('app.color.accent')) }
 @Extend(Button) function secondaryAction() { .type(ButtonType.Capsule).constraintSize({ minHeight: 44 }).fontSize(14).fontColor($r('app.color.text_primary')).backgroundColor($r('app.color.surface_high')) }
@@ -50,7 +52,9 @@ struct Index {
   @State private publicOffer: string = ''
   @State private compared: boolean = false
   @State private preview: ProductPairingPreview = new ProductPairingPreview()
-  @State private busy: boolean = false
+  @StorageLink('productInForeground') private productInForeground: boolean = true
+  @StorageLink('notificationSession') @Watch('openNotificationSession') private notificationSession: string = ''
+  @State @Watch('openNotificationSession') private busy: boolean = false
   @State private failed: boolean = false
   @State private listMode: string = 'recent'
   @State private listFilter: string = 'active'
@@ -95,11 +99,17 @@ struct Index {
   @State private savedScopes: ProductSavedScope[] = []
   @State private scopeEntry: boolean = false
   @State private logCheckState: string = ''
+  @State private pushStatus: NativePushStatus = { state: 'idle', notificationEnabled: false }
   @State private stickToBottom: boolean = true
   @State private expandedProcesses: string[] = []
   @State private historyRefreshing: boolean = false
   @State private historyNotice: string = ''
   @State private historyViewportHeight: number = 1
+  @State private richContentHeight: number = 0
+  @State private messagesBeforeRich: ProductMessage[] = []
+  @State private messagesAfterRich: ProductMessage[] = []
+  @State private richVisible: boolean = false
+  private historyFloor: number = -1
   private historyRequest: number = 0
   private openingSession: string = ''
   private historyContentHeight: number = 0
@@ -110,11 +120,12 @@ struct Index {
   @State private dismissedError: string = ''
   private scroller: Scroller = new Scroller()
   private logDiagnostics: NativeDiagnostics = new NativeDiagnostics()
+  private push: NativePushRegistration = new NativePushRegistration((status: NativePushStatus) => { this.pushStatus = status }, (line: string) => { console.info(line) }, (token: string) => this.product.registerPushToken(token))
   private lastRequest: string = ''
   private drafts: Map<string, string> = new Map()
   private draftSessionId: string = ''
   private product: NativeProductOwner = new NativeProductOwner(productConfiguration)
-  private rich: NativeProductRichOwner = new NativeProductRichOwner(this.product, productConfiguration.corePolicyJson)
+  private rich: NativeProductRichOwner = new NativeProductRichOwner(this.product, productConfiguration.corePolicyJson, (height: number): void => { this.richContentHeight = height })
   private workspace: NativeWorkspaceOwner = new NativeWorkspaceOwner(this.product, productConfiguration.corePolicyJson)
   aboutToAppear(): void {
     this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE)
@@ -134,6 +145,7 @@ struct Index {
     else this.workspaceState = state
   }
   onBackPress(): boolean { if (this.page === 'sessions') return false; if (this.page === 'workspace') this.run(() => this.workspaceBack()); else this.showPage('sessions'); return true }
+  onPageShow(): void { this.push.refresh(this.getUIContext().getHostContext() as common.UIAbilityContext) }
   private refreshConnectionControls(): void {
     const enabled = this.product.connectionEnabled(), host = this.product.connectionHost()
     if (!enabled || host !== this.connectionHost) this.networkApproved = false
@@ -146,6 +158,7 @@ struct Index {
       const previous = sameSession ? this.messageRows.get(message.id) : undefined
       if (previous !== undefined && previous.message.role === message.role && previous.message.text === message.text
         && previous.message.processKey === message.processKey && previous.message.processText === message.processText
+        && previous.message.processActive === message.processActive
         && previous.message.richPending === message.richPending) {
         rows.set(message.id, previous)
       } else {
@@ -155,11 +168,18 @@ struct Index {
     this.messageRows = rows
   }
   private receiveView(next: ProductView): void {
-    if (next.selected !== this.view.selected) this.expandedProcesses = []
-    else if (this.view.liveText.length > 0 && next.liveText.length === 0) {
-      this.expandedProcesses = this.expandedProcesses.filter((key: string) => key !== 'live')
+    const changedSession = next.selected !== this.view.selected
+    const previousLast = this.view.messages[this.view.messages.length - 1]
+    const newTurn = next.turnStartSeq !== undefined && (changedSession || next.turnStartSeq > (this.view.turnStartSeq ?? previousLast?.seq ?? -1))
+      && (next.activeTurn !== undefined || !changedSession && previousLast !== undefined)
+    if (changedSession) this.expandedProcesses = []
+    if (newTurn) {
+      this.historyFloor = next.turnStartSeq ?? -1
+      this.stickToBottom = true
+    } else if (changedSession) {
+      this.historyFloor = -1
     }
-    if (next.selected !== this.view.selected || next.connectionGeneration !== this.view.connectionGeneration || next.connection !== this.view.connection && next.connection !== 'connected') {
+    if (changedSession || newTurn || next.connectionGeneration !== this.view.connectionGeneration || next.connection !== this.view.connection && next.connection !== 'connected') {
       this.resetHistoryPull()
     } else if (this.historyRefreshing && this.view.messages.length > 0
       && next.messages.findIndex((row: ProductMessage) => row.id === this.view.messages[0].id) > 0) {
@@ -182,13 +202,34 @@ struct Index {
     if (next.pairing !== 'paired') { this.creationRecovery = undefined; this.creationFailed = false }
     const retiredPreview = this.view.historySyncing === true && next.selected === ''
     this.updateMessageRows(next)
-    this.view = next; this.refreshConnectionControls(); this.rich.setMount(this.view.richJson)
+    this.view = next; this.updateVisibleMessages(); this.refreshConnectionControls(); this.rich.setMount(this.view.richJson)
     if (next.historySyncing === true && next.selected === this.openingSession && this.page === 'sessions') {
       this.openingSession = ''
       this.showPage('conversation')
     } else if (retiredPreview && this.page === 'conversation') {
       this.showPage('sessions')
     }
+    this.openNotificationSession()
+  }
+  private openNotificationSession(): void {
+    const target = this.notificationSession
+    if (!target || this.busy || this.view.connection !== 'connected' || this.view.pairing !== 'paired') return
+    const generation = this.view.connectionGeneration
+    this.run(async () => {
+      try {
+        if (!this.view.sessions.some((row: ProductSession) => row.sessionId === target)) await this.product.refreshSessions()
+        if (!this.notificationCurrent(target, generation)) return
+        if (this.page === 'workspace') await this.workspace.close()
+        if (this.notificationCurrent(target, generation)) await this.openSession(target, generation)
+      } finally {
+        if (this.notificationSession === target) this.notificationSession = ''
+      }
+    })
+  }
+  private notificationCurrent(target: string, generation: number): boolean {
+    return this.notificationSession === target && this.view.connectionGeneration === generation &&
+      this.view.connection === 'connected' && this.view.pairing === 'paired' &&
+      this.view.sessions.some((row: ProductSession) => row.sessionId === target)
   }
   private async savePairing(): Promise<void> {
     const approved = this.networkApproved, host = this.preview.audience
@@ -205,6 +246,25 @@ struct Index {
   private connecting(): boolean { return this.view.connection === 'connecting' || this.view.connection === 'recovering' }
   private run(operation: () => Promise<void>): void { if (this.busy) return; this.busy = true; this.failed = false; this.workspaceStartupFailure = ''; void operation().catch((error: Error) => { void error; this.failed = true }).finally(() => { this.busy = false }) }
   private logSelfCheck(): void { this.logCheckState = this.logDiagnostics.localSelfCheck() ? 'requested' : 'failed' }
+  /** Entry is explicit for paired users only; the button authorizes notifications and delivers the push token to the paired desktop. */
+  private pushEntryAvailable(): boolean { return this.view.pairing === 'paired' && !this.busy }
+  private pushStateLabel(): Resource {
+    switch (this.pushStatus.state) {
+      case 'authorizing': return $r('app.string.push_state_authorizing')
+      case 'denied': return $r('app.string.push_state_denied')
+      case 'registering': return $r('app.string.push_state_registering')
+      case 'registered': return $r('app.string.push_state_registered')
+      case 'desktop-offline': return $r('app.string.push_state_desktop_offline')
+      case 'network-unavailable': return $r('app.string.push_state_network_unavailable')
+      case 'push-not-activated': return $r('app.string.push_state_not_activated')
+      case 'region-blocked': return $r('app.string.push_state_region_blocked')
+      case 'device-unsupported': return $r('app.string.push_state_device_unsupported')
+      case 'service-unavailable': return $r('app.string.push_state_service_unavailable')
+      case 'failed': return $r('app.string.push_state_failed')
+      default: return $r('app.string.push_state_idle')
+    }
+  }
+  private async enablePush(): Promise<void> { await this.push.enable(this.getUIContext().getHostContext() as common.UIAbilityContext) }
   private pairingLabel(): Resource { if (this.view.pairing === 'paired') return $r('app.string.product_paired'); if (this.view.pairing === 'revoked') return $r('app.string.product_revoked'); if (this.view.pairing === 'blocked') return $r('app.string.product_blocked'); return $r('app.string.product_unpaired') }
   private connectionLabel(): Resource { if (this.view.connection === 'connected') return $r('app.string.product_connected'); if (this.view.connection === 'connecting' || this.view.connection === 'recovering') return $r('app.string.product_connecting'); if (this.view.connection === 'blocked' || this.view.connection === 'closed') return $r('app.string.product_connection_stopped'); return $r('app.string.product_disconnected') }
   private statusLabel(): Resource { if (this.view.connection === 'blocked' || this.view.connection === 'closed') return $r('app.string.status_stopped'); return this.connectionLabel() }
@@ -428,9 +488,23 @@ struct Index {
     this.historyNotice = ''
     this.historyAnchorHeight = -1
   }
+  private hasFoldedHistory(): boolean { return this.view.messages.length > 0 && this.view.messages[0].seq < this.historyFloor }
+  /** Keep one ArkWeb instance and place its owning row directly above it. */
+  private updateVisibleMessages(): void {
+    const rows = this.hasFoldedHistory() ? this.view.messages.filter((row: ProductMessage) => row.seq >= this.historyFloor) : this.view.messages
+    const richIndex = this.view.richJson.length > 0 ? rows.findIndex((row: ProductMessage) => row.richMounted === true) : -1
+    this.messagesBeforeRich = richIndex < 0 ? rows : rows.slice(0, richIndex + 1)
+    this.messagesAfterRich = richIndex < 0 ? [] : rows.slice(richIndex + 1)
+    this.richVisible = richIndex >= 0
+  }
+  private richViewport(): number {
+    if (!this.richVisible) return 1
+    return this.richContentHeight > 0 && (this.messagesAfterRich.length > 0 || this.view.liveText.length > 0)
+      ? Math.min(this.richContentHeight, this.historyViewportHeight) : this.historyViewportHeight
+  }
   private canPullHistory(): boolean {
-    return this.page === 'conversation' && (this.view.connection === 'connected' || this.view.historyOffline === true) && this.view.historyHasMore === true
-      && this.historyNotice !== 'limit' && this.historyNotice !== 'empty'
+    return this.page === 'conversation' && (this.hasFoldedHistory() || (this.view.connection === 'connected' || this.view.historyOffline === true)
+      && this.view.historyHasMore === true && this.historyNotice !== 'limit' && this.historyNotice !== 'empty')
   }
   private async pullHistory(): Promise<void> {
     if (!this.canPullHistory() || this.historyRefreshing) return
@@ -438,7 +512,13 @@ struct Index {
     this.historyRefreshing = true
     this.historyNotice = ''
     try {
-      const outcome = await this.product.loadOlder()
+      const folded = this.hasFoldedHistory()
+      if (folded) {
+        this.historyFloor = -1
+        this.stickToBottom = false
+        this.updateVisibleMessages()
+      }
+      const outcome = folded ? 'loaded' : await this.product.loadOlder()
       if (outcome === 'loaded') {
         await this.afterHistoryFrame()
         if (request === this.historyRequest) {
@@ -483,13 +563,14 @@ struct Index {
     else if (state === ScrollState.Scroll) this.stickToBottom = false
   }
   private dismissKeyboard(): void { this.getUIContext().getFocusController().clearFocus() }
-  private async openSession(sessionId: string): Promise<void> {
+  private async openSession(sessionId: string, notificationGeneration?: number): Promise<void> {
     this.openingSession = sessionId
     this.expandedProcesses = []
     try {
       await this.rich.foreground()
+      if (notificationGeneration !== undefined && !this.notificationCurrent(sessionId, notificationGeneration)) return
       await this.product.select(sessionId)
-      if (this.openingSession === sessionId) {
+      if (this.openingSession === sessionId && (notificationGeneration === undefined || this.notificationCurrent(sessionId, notificationGeneration))) {
         this.rich.setMount(this.view.richJson)
         this.showPage('conversation')
       }
@@ -501,13 +582,30 @@ struct Index {
       ? this.expandedProcesses.filter((open: string) => open !== key) : this.expandedProcesses.concat(key)
   }
 
-  @Builder processDisclosure(key: string, text: string, live: boolean) {
+  @Builder processDisclosure(key: string, text: string) {
     Column({ space: 4 }) {
       Button(this.expandedProcesses.includes(key) ? $r('app.string.product_process_collapse') : $r('app.string.product_process_expand'))
         .id('product-process-toggle-' + key).secondaryAction().constraintSize({ minHeight: 44 })
         .onClick(() => this.toggleProcess(key))
       if (this.expandedProcesses.includes(key)) {
-        MessageView({ role: 'assistant', text: text, live: live }).id(live ? 'product-live-text' : 'product-process-content-' + key)
+        MessageView({ role: 'assistant', text: text }).id('product-process-content-' + key)
+      }
+    }.width('100%').alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder conversationMessage(message: ProductMessage) {
+    Column({ space: 6 }) {
+      if (message.processKey !== undefined && message.processText !== undefined) {
+        if (message.processActive === true) {
+          MessageView({ role: 'assistant', text: message.processText }).id('product-process-content-' + message.processKey)
+        } else {
+          this.processDisclosure(message.processKey, message.processText)
+        }
+      }
+      if (message.text.length > 0) {
+        MessageView({ role: message.role, text: message.text }).id('product-message-' + message.id)
+      } else if (message.richPending === true) {
+        Text($r('app.string.product_rich_workspace_hint')).detailText()
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
   }
@@ -799,6 +897,11 @@ struct Index {
             Button(this.connectable() ? $r('app.string.product_connect_host', this.connectionHost) : $r('app.string.product_connect')).id('product-connect').primaryAction().padding({ left: 20, right: 20 }).enabled(this.connectable() && !this.busy).onClick(() => this.run(() => this.connectShownHost(this.connectionHost)))
             Button($r('app.string.product_route_stop')).id('product-route-stop').secondaryAction().padding({ left: 20, right: 20 }).enabled(!this.busy).onClick(() => this.run(async () => { await this.rich.close(); await this.product.stopRoute(); this.networkApproved = false; this.routeReply = ''; this.refreshConnectionControls(); await this.rich.foreground() }))
           }.width('100%')
+          if (this.view.pairing === 'paired') {
+            Text($r('app.string.push_section')).fontSize(14).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary')).width('100%')
+            Text(this.pushStateLabel()).id('product-push-state').detailText()
+            Button($r('app.string.push_enable')).id('product-push-enable').secondaryAction().width('100%').enabled(this.pushEntryAvailable()).onClick(() => this.run(() => this.enablePush()))
+          }
         }.card()
         Button({ type: ButtonType.Normal, stateEffect: true }) {
           Row() {
@@ -807,7 +910,7 @@ struct Index {
           }.width('100%').padding({ left: 16, right: 14, top: 14, bottom: 14 })
         }.id('product-setup-toggle').width('100%').borderRadius(14).backgroundColor($r('app.color.surface')).accessibilityText($r('app.string.mvp_setup')).onClick(() => { this.showSetup = !this.showSetup })
         if (this.showSetup) {
-        if (this.product.deviceBindingMode() && productConfiguration.deviceAutoConnect !== true && this.view.pairing === 'paired') {
+        if (this.product.deviceBindingMode() && this.view.pairing === 'paired') {
           Column({ space: 10 }) {
             Text($r('app.string.product_route_notice')).bodyText()
             TextArea({ text: this.routeOffer, placeholder: $r('app.string.product_route_offer') }).id('product-route-offer').areaField().height(100).enabled(!this.busy).onChange((value: string) => { this.routeOffer = value; this.routeSummary = ''; this.routeReply = ''; this.routeApproved = false })
@@ -827,6 +930,7 @@ struct Index {
           TextInput({ text: this.identityAlias, placeholder: $r('app.string.product_identity_name') }).inputField().enabled(!this.busy).onChange((value: string) => { this.identityAlias = value; this.identityPending = false; this.identityPublic = '' })
           Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
             if (!this.product.deviceBindingMode()) { Button($r('app.string.product_identity_begin')).id('product-identity-begin').secondaryAction().enabled(this.identityAlias.length > 0 && !this.busy).onClick(() => { this.identityPending = true }) }
+            else { Button($r('app.string.product_identity_begin')).id('product-identity-begin').secondaryAction().enabled(this.identityAlias.length > 0 && !this.busy).onClick(() => { this.identityPending = true }) }
             Button($r('app.string.product_identity_existing')).secondaryAction().enabled(this.identityAlias.length > 0 && !this.busy).onClick(() => this.run(async () => { this.identityPublic = await this.product.publicIdentity(this.identityAlias) }))
           }.width('100%')
           if (this.identityPending) { Text($r('app.string.product_identity_confirm_notice')).bodyText(); Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
@@ -898,7 +1002,7 @@ struct Index {
             .width('100%').padding(10).backgroundColor($r('app.color.surface')).borderRadius(12)
         }
         if (this.view.selected.length > 0 && this.view.messages.length === 0 && this.view.liveText.length === 0) { Text($r('app.string.conversation_empty')).bodyText().textAlign(TextAlign.Center).padding({ top: 40 }) }
-        if (this.view.historyHasMore === true) {
+        if (this.hasFoldedHistory() || this.view.historyHasMore === true) {
           Text(this.historyNotice === 'limit' ? $r('app.string.product_history_limit')
             : this.historyNotice === 'failed' ? $r('app.string.product_history_retry')
             : this.historyNotice === 'empty' ? $r('app.string.product_history_end') : $r('app.string.product_history_pull'))
@@ -908,23 +1012,21 @@ struct Index {
           Text($r('app.string.product_history_cached_end')).id('product-history-cached-end').detailText().width('100%').textAlign(TextAlign.Center)
         }
         // An earlier page can change a row's process without changing the answer ID.
-        ForEach(this.view.messages, (message: ProductMessage) => {
-          Column({ space: 6 }) {
-            if (message.processKey !== undefined && message.processText !== undefined) {
-              this.processDisclosure(message.processKey, message.processText, false)
-            }
-            if (message.text.length > 0) {
-              MessageView({ role: message.role, text: message.text }).id('product-message-' + message.id)
-            } else if (message.richPending === true) {
-              Text($r('app.string.product_rich_workspace_hint')).detailText()
-            }
-          }.width('100%').alignItems(HorizontalAlign.Start)
+        ForEach(this.messagesBeforeRich, (message: ProductMessage) => {
+          this.conversationMessage(message)
         }, (message: ProductMessage) => message.id + ':' + this.messageRows.get(message.id)?.revision)
-        if (this.view.liveText.length > 0) { this.processDisclosure('live', this.view.liveText, true) }
-        ProductRichSurface({ owner: this.rich, viewportHeight: this.view.richJson.length > 0 ? this.historyViewportHeight : 1 })
-          .visibility(this.view.richJson.length > 0 ? Visibility.Visible : Visibility.Hidden)
+        ProductRichSurface({ owner: this.rich, viewportHeight: this.richViewport() })
+          .visibility(this.richVisible ? Visibility.Visible : Visibility.None)
+        ForEach(this.messagesAfterRich, (message: ProductMessage) => {
+          this.conversationMessage(message)
+        }, (message: ProductMessage) => message.id + ':' + this.messageRows.get(message.id)?.revision)
+        if (this.view.liveText.length > 0) { MessageView({ role: 'assistant', text: this.view.liveText, live: true }).id('product-live-text') }
+        if (this.productInForeground && this.product.deviceBindingMode() && this.view.connection === 'connected' && this.view.selected.length > 0) {
+          InteractionPanel({ sessionId: this.view.selected, connectionGeneration: this.view.connectionGeneration ?? 0,
+            send: (raw: string): Promise<string> => this.product.interaction(raw) })
+        }
       }
-    }.padding({ left: 16, right: 16, top: 12, bottom: this.page === 'conversation' && this.view.richJson.length > 0 ? 0 : 20 }).width('100%').onAreaChange((_previous: Area, current: Area) => this.conversationContentArea(Number(current.height)))
+    }.padding({ left: 16, right: 16, top: 12, bottom: this.page === 'conversation' && this.richVisible && this.messagesAfterRich.length === 0 && this.view.liveText.length === 0 ? 0 : 20 }).width('100%').onAreaChange((_previous: Area, current: Area) => this.conversationContentArea(Number(current.height)))
     }.id('product-page-scroll').scrollable(ScrollDirection.Vertical).align(Alignment.Top).width('100%').height('100%').onDidScroll((xOffset: number, yOffset: number, state: ScrollState) => this.trackScroll(state)).onClick(() => this.dismissKeyboard())
       .onAreaChange((_previous: Area, current: Area) => {
         const height = Math.max(1, Number(current.height))

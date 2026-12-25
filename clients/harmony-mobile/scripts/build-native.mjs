@@ -63,8 +63,9 @@ if (productTest && projectArgs.length > 0 && /"inspectNetwork": true\b/.test(awa
   expectedPermissions.push({ name: 'ohos.permission.GET_NETWORK_INFO' })
 }
 const expectedBundle = workspaceReview ? 'local.dsh.mobile.workspacecheck' : productTest || firstUseTest ? 'local.dsh.mobile.offlineproduct' : pairedProductTest ? 'local.dsh.mobile.pairedproductcheck' : pairingFlowTest ? 'local.dsh.mobile.pairingflowcheck' : pairingTest ? 'local.dsh.mobile.pairingcheck' : cryptoTest ? 'local.dsh.mobile.cryptocheck' : networkTest ? 'local.dsh.mobile.netreplay' : 'local.dsh.mobile.lab'
+const feijianDevice = app.app.bundleName === 'com.devinngd.feijian' && (native === join(client, 'harmony') || /^--project=\.build[\\/]native-controls-device-rc2-\d+$/.test(projectArgs[0] ?? ''))
 if (JSON.stringify(module.module.requestPermissions) !== JSON.stringify(expectedPermissions) || profile.app.signingConfigs.length !== 0
-  || (app.app.bundleName !== expectedBundle && !workspaceCacheReview)) {
+  || (app.app.bundleName !== expectedBundle && !workspaceCacheReview && !feijianDevice)) {
   throw new Error('Build accepts only the declared unsigned variants and their exact permissions.')
 }
 const scope = join(native, 'node_modules/@ohos')

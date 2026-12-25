@@ -46,8 +46,9 @@ export class MobileProduct {
   constructor(private readonly authority: object, private readonly policy: MobileProductPolicy, private readonly ports: MobileProductPorts, private readonly publish: (view: MobileProductView) => void) { this.trust = new ProductTrustOwner(authority, ports.storage, policy.trustMaxBytes, ports.clock) }
   private allowed(authority: object): void { if (authority !== this.authority || this.closed || this.failed || !this.policy.enabled) throw new Error('product activation denied') }
   /** @returns detached validated native state; renderer credentials are never included. */
-  get view(): MobileProductView { return { pairing: this.pairing, connection: this.connection, error: this.error, ...this.catalog, selected: this.core?.model.owner.sessionId ?? '', transcript: this.core?.model.view ?? null, rich: this.richMount } }
-  private emit(final = false): void { if (!this.closed || final) { try { this.publish(this.view) } catch (error) { void error; this.failed = true } } }
+  get view(): MobileProductView { return this.productView(this.core?.model.view ?? null) }
+  private productView(transcript: MobileProductView['transcript']): MobileProductView { return { pairing: this.pairing, connection: this.connection, error: this.error, ...this.catalog, selected: this.core?.model.owner.sessionId ?? '', transcript, rich: this.richMount } }
+  private emit(final = false, transcript?: PhoneView): void { if (!this.closed || final) { try { this.publish(transcript === undefined ? this.view : this.productView(transcript)) } catch (error) { void error; this.failed = true } } }
   /** @returns after reading only the configured app-private public record; default-disabled boot performs no IO. */
   async boot(): Promise<void> { if (this.closed) throw new Error('product closed'); const version = this.version; if (!this.policy.enabled) { this.emit(); return }; try { const record = await this.trust.load(), document = this.trust.savedDocument(); if (this.closed || version !== this.version) return; if (record !== null && document !== null && !record.revoked) await this.ports.verifyTrust(record, document); if (this.closed || version !== this.version) return; this.record = record; this.pairing = this.record === null ? 'unpaired' : this.record.revoked ? 'revoked' : 'paired'; this.connection = 'disconnected' } catch (error) { if (this.closed || version !== this.version) return; this.pairing = 'blocked'; this.error = error instanceof PublicTrustExpiredError ? 'public-trust-expired' : 'public-trust-unavailable' }; this.emit() }
   /** @param authority - trusted native comparison decision. @param raw - locally selected public record. @param compared - explicit fingerprint decision. @returns after public-only storage; it does not activate a socket. */
@@ -85,7 +86,34 @@ export class MobileProduct {
     this.allowed(authority); if (this.transport === undefined || this.record === null || !this.catalog.sessions.some(row => row.sessionId === sessionId)) throw new Error('product selection denied'); const version = this.version, selectionVersion = ++this.selectionVersion
     const operation = this.selectionTail.then(async () => { await this.stopSelection(); this.allowed(authority); if (version !== this.version || selectionVersion !== this.selectionVersion || this.record === null || this.transport === undefined) throw new Error('product selection retired'); const grant = this.record.paired.grant
     const model = new SemanticPhone({ desktopId: grant.desktopId, deviceId: grant.deviceId, sessionId: id<'SessionId'>(sessionId) }, this.policy.domain, this.policy.duplicateCap), core = new PhoneCore(this.transport, model, { ...this.policy.core, grantEpoch: grant.epoch, clock: this.ports.clock, nextCommandId: () => id<'mobile-command'>(this.policy.commandPrefix + '-' + ++this.command) }); this.core = core; const controller = new AbortController(); this.followAbort = controller
-    this.following = (async () => { try { for await (const view of core.follow(controller.signal)) { void view; if (this.core !== core || this.closed) return; this.emit(); this.scheduleRich(core) } } catch (error) { if (!controller.signal.aborted && !this.closed) { this.error = error instanceof TransportError ? error.code : 'stream-unavailable'; this.emit() } } })(); this.emit() }); this.selectionTail = operation.then(() => {}, () => {}); await operation
+    this.following = (async () => {
+      let historyChanged = false, liveText = ''
+      let pending: PhoneView | undefined, cancelRefresh: (() => void) | undefined
+      const flush = () => {
+        cancelRefresh = undefined
+        if (pending !== undefined && this.core === core && !this.closed && !controller.signal.aborted) this.emit(false, pending)
+        pending = undefined
+      }
+      try {
+        for await (const view of core.follow(controller.signal, changed => { historyChanged = changed })) {
+          if (this.core !== core || this.closed) return
+          if (historyChanged) {
+            cancelRefresh?.()
+            pending = view
+            flush()
+            this.scheduleRich(core)
+          } else if (liveText !== view.liveText) {
+            pending = view
+            cancelRefresh ??= this.ports.scheduler.after(16, flush)
+          }
+          liveText = view.liveText
+        }
+        cancelRefresh?.()
+        flush()
+      } catch (error) {
+        if (!controller.signal.aborted && !this.closed) { this.error = error instanceof TransportError ? error.code : 'stream-unavailable'; this.emit() }
+      } finally { cancelRefresh?.() }
+    })(); this.emit() }); this.selectionTail = operation.then(() => {}, () => {}); await operation
   }
   private requireCore(): PhoneCore { if (this.core === undefined || this.closed) throw new Error('product selection required'); return this.core }
   /** Fetch and prepend one page for the current read owner without moving the live cursor. */
