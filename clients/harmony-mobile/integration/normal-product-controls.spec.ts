@@ -4,7 +4,6 @@ import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { Context } from '@deepseek-ai/cordis'
-import Gateway from '@deepseek-ai/dsh-api-gateway'
 import Authorization from '@deepseek-ai/dsh-authorization'
 import UserQuestions from '@deepseek-ai/dsh-user-questions'
 import { credentialKey } from '@deepseek-ai/dsh-credentials'
@@ -39,6 +38,9 @@ it('pairing command waits for isolated credential services before registering an
     expect(register).not.toHaveBeenCalled()
     ctx.reflect.provide('authorization', {})
     await plugin
+    expect(register).not.toHaveBeenCalled()
+    ctx.reflect.provide('sessionQuery', {})
+    await plugin
     expect(register).toHaveBeenCalledTimes(1)
     expect(register).toHaveBeenCalledWith(expect.objectContaining({ name: 'harmony-pair', recordInput: false }))
     await plugin.dispose()
@@ -52,7 +54,8 @@ async function setup(label: string) {
   const world = join(parent, label); await mkdir(world)
   const ctx = await loadProfileServices(world, await readFile(new URL('./cordis.yml', import.meta.url), 'utf8'))
   ctx.provide('profileContext', { name: 'controls-profile', dir: world, patchPath: join(world, 'patch.yml'), cwd: world, installAnchor: world, home: world, startedBundles: [], overlays: [], telemetryDisabledEnv: undefined })
-  await ctx.plugin(Gateway); await ctx.plugin(MemoryCredentials); await ctx.plugin(Authorization); await ctx.plugin(UserQuestions)
+  expect(ctx.get('typertGateway')).toBeDefined()
+  await ctx.plugin(MemoryCredentials); await ctx.plugin(Authorization); await ctx.plugin(UserQuestions)
   await ctx.sessionController.create({ sessionId, cwd: world }); await ctx.sessionController.create({ sessionId: otherId, cwd: world })
   const original = resolveFieldConfig(JSON.parse(await readFile(new URL('../replay-profile/field.enabled.example.json', import.meta.url), 'utf8')))
   if (!original.enabled) throw new Error('test limits absent')

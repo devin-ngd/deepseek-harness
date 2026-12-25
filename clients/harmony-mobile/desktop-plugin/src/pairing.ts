@@ -28,7 +28,7 @@ const settings = z.object({ enabled: z.literal(true), desktopId: identifier, dev
 export type PairingOptions = z.infer<typeof settings>
 /** Default-disabled Cordis command entry. */
 export const name = '@deepseek-ai/dsh-experimental-harmony-mobile/pairing'
-const required = ['commands', 'userQuestions', 'connection', 'agents', 'sessionController', 'sessionPersistence', 'credentials', 'authorization', 'remoteAccess', 'profileContext', 'typert', 'typertGateway', 'richInline', 'workspaceRegistry', 'storageDomain'] as const
+const required = ['commands', 'userQuestions', 'connection', 'agents', 'sessionController', 'sessionQuery', 'sessionPersistence', 'credentials', 'authorization', 'remoteAccess', 'profileContext', 'typert', 'typertGateway', 'richInline', 'workspaceRegistry', 'storageDomain'] as const
 /** Wait for the complete Host and isolated credential realm before command registration. */
 export const inject = [...required]
 interface Pending { readonly sessionId: SessionId; readonly owner: DesktopFirstUse; readonly context: Context; readonly dispose: () => Promise<void>; readonly signer: DesktopIdentitySigner; activated: boolean; confirmed?: { readonly input: string; readonly result: string } }
