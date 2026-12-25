@@ -55,14 +55,19 @@ if (diagnostics.length > 0) {
   await emit(join(root, 'vitest.shared.ts'), join(project, '.build', 'upstream-vitest-shared.js'))
   await writeFile(join(project, '.build', 'upstream.js'), "export { isRichJson, parseActionRequest, parseInvokeRequest, parseSaveDraftRequest } from './upstream-validate.js';\nexport { isJsonValue } from './upstream-values.js';\n")
   const esbuild = require(require.resolve('esbuild', { paths: [join(root, 'node_modules/.pnpm')] }))
-  const domainBuild = await esbuild.build({ entryPoints: [join(project, 'src/upstream-domain.ts')], outfile: join(project, '.build/upstream-domain.js'), bundle: true, format: 'esm', platform: 'browser', target: 'es2022', tsconfig: await projectionTsconfig(project, root), absWorkingDir: root, metafile: true })
-  const valuesBuild = await esbuild.build({ entryPoints: [join(root, 'packages/util/values/src/index.ts')], outfile: join(project, '.build/upstream-values.js'), bundle: true, format: 'esm', platform: 'browser', target: 'es2022', absWorkingDir: root, metafile: true })
-  for (const input of new Set([...Object.keys(domainBuild.metafile.inputs), ...Object.keys(valuesBuild.metafile.inputs)])) { const path = resolve(root, input); hashes[path] = createHash('sha256').update(await readFile(path)).digest('hex') }
-  await emit(join(root, 'packages/typert/protocol/src/json-value.ts'), join(project, '.build', 'upstream-remote-json.js'))
-  await emit(join(root, 'packages/api/gateway/src/stream-protocol.ts'), join(project, '.build', 'upstream-stream-protocol.js'))
-  const streamPath = join(project, '.build', 'upstream-stream-protocol.js')
-  await writeFile(streamPath, (await readFile(streamPath, 'utf8')).replace("from '@deepseek-ai/dsh-typert-protocol'", "from './upstream-remote-json.js'"))
-  await writeFile(join(project, '.build', 'upstream-stream.js'), "export { parseRemoteStreamServerMessage } from './upstream-stream-protocol.js';\n")
+  const tsconfig = await projectionTsconfig(project, root)
+  for (const [entry, output] of [
+    [join(project, 'src/upstream-domain.ts'), 'upstream-domain.js'],
+    [join(root, 'packages/util/values/src/index.ts'), 'upstream-values.js'],
+    [join(project, 'src/upstream-stream.ts'), 'upstream-stream.js'],
+  ]) {
+    const build = await esbuild.build({ entryPoints: [entry], outfile: join(project, '.build', output), bundle: true,
+      format: 'esm', platform: 'browser', target: 'es2022', tsconfig, absWorkingDir: root, metafile: true })
+    for (const input of Object.keys(build.metafile.inputs)) {
+      const path = resolve(root, input)
+      hashes[path] = createHash('sha256').update(await readFile(path)).digest('hex')
+    }
+  }
   await emit(join(rich, 'shared', 'limits.ts'), join(project, '.build', 'upstream-limits.js'))
   await emit(join(rich, 'shared', 'authored.ts'), join(project, '.build', 'upstream-authored.js'))
   const authoredPath = join(project, '.build', 'upstream-authored.js')
