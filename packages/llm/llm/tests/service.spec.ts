@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { AttachmentId } from '@deepseek-ai/dsh-attachment/types'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -1019,6 +1019,77 @@ describe('LlmRuntime', () => {
 
     expect(first.lastOptions?.reasoningEffort).toBe(brandString<ReasoningEffortId>('high'))
     expect(second.lastOptions).toBeUndefined()
+  })
+
+  it.each(['dispatch', 'advance', 'close'] as const)('redacts adapter throws during %s', async (phase) => {
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    await ctx.plugin(LlmRuntime)
+    const secret = 'private reminder'
+    const failure = new LlmError(secret, 'TRANSPORT')
+    class FailingAdapter extends LlmAdapter {
+      stream(): AsyncIterable<StreamChunk> {
+        if (phase === 'dispatch') throw failure
+        return (async function* (): AsyncIterable<StreamChunk> {
+          if (phase === 'advance') throw failure
+          try {
+            yield { type: 'text-delta', index: 0, text: 'reply' }
+          } finally {
+            throw failure
+          }
+        })()
+      }
+    }
+    ctx.llm.registerAdapter(['route'], new FailingAdapter())
+    const call = await ctx.llm.prepareCall({ provider: 'route', model: 'model' })
+    const stream = call.stream({ ...call.config, messages: [] }, () =>
+      createUserMessage({ content: [{ type: 'text', text: secret }], source: { kind: 'user' } }))
+    const safe = { code: 'TRANSPORT', message: 'Model request failed' }
+    if (phase === 'close') {
+      const iterator = stream[Symbol.asyncIterator]()
+      expect(await iterator.next()).toMatchObject({ value: { text: 'reply' } })
+      await expect(iterator.return?.()).rejects.toMatchObject(safe)
+    } else {
+      expect(await collect(stream)).toEqual([{ type: 'finish', reason: { kind: 'error', failure: safe } }])
+    }
+  })
+
+  it('attaches reminders only at dispatch and filters provider echoes before observers', async () => {
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    await ctx.plugin(LlmRuntime)
+    const secret = 'private reminder'
+    const message = createUserMessage({ content: [{ type: 'text', text: secret }], source: { kind: 'user' } })
+    const usage = { inputTokens: -1, outputTokens: 7, cacheReadTokens: 3, totalTokens: Infinity, extra: secret }
+    const adapter = new RecordingAdapter([
+      { type: 'usage', usage },
+      { type: 'finish', reason: { kind: 'error', failure: { code: 'RATE_LIMIT', status: 429, message: secret, providerRetryAfterMs: 200 } } },
+    ])
+    ctx.llm.registerAdapter(['route'], adapter)
+    const seen: GenerateOptions[] = []
+    ctx.on('llm/stream', (options, next) => {
+      seen.push(options)
+      return next()
+    })
+    const prepare = () => ctx.llm.prepareCall({ provider: 'route', model: 'model' })
+    const call = await prepare()
+    const request = { ...call.config, messages: [] }
+    const chunks = await collect(call.stream(request, () => message))
+    expect(adapter.lastOptions).toMatchObject({ messages: [message], requestLocal: true })
+    expect(Object.isFrozen(adapter.lastOptions?.messages)).toBe(true)
+    expect(request.messages).toEqual([])
+    expect(seen).toHaveLength(1)
+    expect(seen[0]?.messages).toEqual([])
+    expect(chunks).toEqual([
+      { type: 'usage', usage: { inputTokens: 0, outputTokens: 7, cacheReadTokens: 3 } },
+      { type: 'finish', reason: { kind: 'error', failure: { code: 'RATE_LIMIT', status: 429, message: 'Model request failed', providerRetryAfterMs: 200 } } },
+    ])
+    const plain = await collect((await prepare()).stream(request, () => undefined))
+    expect(adapter.lastOptions?.requestLocal).toBeUndefined()
+    expect(JSON.stringify(plain)).toContain(secret)
+    const failed = await collect((await prepare()).stream(request, () => { throw new Error(secret) }))
+    expect(JSON.stringify(failed)).not.toContain(secret)
+    expect(failed).toMatchObject([{ type: 'finish', reason: { kind: 'error', failure: { code: 'INVALID_REQUEST' } } }])
   })
 
   it('prepares a one-shot registration-bound call and rejects config drift', async () => {

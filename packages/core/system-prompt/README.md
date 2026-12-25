@@ -25,6 +25,8 @@ English | [中文](README.zh.md)
 <a id="use-this-package"></a>
 ## Use this package
 
+`ctx.systemPrompt.requestContext()` registers a scoped temporary reminder. `requestSections()` reads live providers in order with the accepted variables. Runtime suppression hides all reminders. Use `context()` for facts that must survive replay.
+
 Mount `dsh-system-prompt` wherever agents run: it provides `ctx.systemPrompt`, the registry every prompt contribution lands in. Register through `agent.ctx` to contribute only to that agent. For the same section name, the nearest scope wins; within one scope, the latest live registration wins. Sibling scopes remain independent.
 
 <a id="configure-the-prompt"></a>

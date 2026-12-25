@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { bindScopeParent, createScope, scopeOf } from '@deepseek-ai/dsh-scope'
 import type { Scope, ScopeKey } from '@deepseek-ai/dsh-scope'
-import SystemPrompt, { TOOL_ORDER_REST, renderContextSnapshot, renderPrompt } from '@deepseek-ai/dsh-system-prompt'
+import SystemPrompt, { TOOL_ORDER_REST, renderContextSections, renderContextSnapshot, renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import type { PromptPresentation } from '@deepseek-ai/dsh-system-prompt'
 
 const contexts: Context[] = []
@@ -205,6 +205,35 @@ describe('scoped variables', () => {
 })
 
 describe('scoped cache-safe context', () => {
+  it('isolates live reminders from logged contexts and honors scope, order and suppression', async () => {
+    const ctx = await mount()
+    const scope = await mintScope(ctx, 'private')
+    const input = { scope: scopeKeyOf(scope) }
+    ctx.systemPrompt.context({ name: 'shared', order: 0, text: 'logged' })
+    ctx.systemPrompt.variable('mode', () => 'normal')
+    const live = vi.fn(() => 'live {{mode}}')
+    ctx.systemPrompt.requestContext({ name: 'shared', order: 1, text: 'global' })
+    const remove = scope.ctx.systemPrompt.requestContext({ name: 'shared', order: 1, required: true, text: live })
+    expect(() => scope.ctx.systemPrompt.requestContext({ name: 'shared', order: 1, text: 'duplicate' })).toThrow(/already registered/)
+    expect(() => ctx.systemPrompt.requestContext({ name: 'bad', order: NaN, text: '' })).toThrow(/finite/)
+    const assembly = await ctx.systemPrompt.assemble(input)
+    expect(renderContextSections(ctx.systemPrompt.refreshContext(assembly, input))).toEqual([{ name: 'shared', text: 'logged' }])
+    const read = () => ctx.systemPrompt.requestSections(assembly, input).map(entry => entry.text)
+    const restore = scope.ctx.systemPrompt.suppressRuntimeContext()
+    expect(read()).toEqual([])
+    expect(live).not.toHaveBeenCalled()
+    restore()
+    scope.ctx.systemPrompt.requestContext({ name: 'first', order: 0, text: 'first' })
+    expect(read()).toEqual(['first', 'live normal'])
+    live.mockReturnValue('updated')
+    expect(read()).toEqual(['first', 'updated'])
+    remove()
+    expect(read()).toEqual(['first', 'global'])
+    await scope.dispose()
+    expect(read()).toEqual(['global'])
+    expect(renderContextSections(assembly)).toEqual([{ name: 'shared', text: 'logged' }])
+  })
+
   it('shadows a global context for one scope and cleans up with that scope', async () => {
     const ctx = await mount()
     const scope = await mintScope(ctx, 'child-context')

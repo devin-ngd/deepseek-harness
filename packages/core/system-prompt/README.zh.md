@@ -25,6 +25,8 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+`ctx.systemPrompt.requestContext()` 注册限定作用域的临时提醒。`requestSections()` 按顺序读取实时提供者并使用已接受的变量。抑制运行时上下文时，所有临时提醒均不可见。需要回放的事实用 `context()` 注册。
+
 在任何运行 agent 的地方挂载 `dsh-system-prompt`：它提供 `ctx.systemPrompt`，即每个提示词贡献所落入的注册表。通过 `agent.ctx` 注册只向该 agent 贡献内容。同名段以最近的作用域为准；同一作用域中，最后一个活跃注册优先。兄弟作用域互不影响。
 
 <a id="configure-the-prompt"></a>

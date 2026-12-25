@@ -562,6 +562,8 @@ export type LlmRequestPurpose = Extract<keyof LlmRequestPurposeMap, string>
  * @typeParam Purpose - declared purpose keys for callers; forwarding adapters may accept `string`.
  */
 export interface GenerateOptions<Purpose extends string = LlmRequestPurpose> {
+  /** Adapter-only reminder present. Disable request caching and omit request details from diagnostics. */
+  requestLocal?: boolean
   /** Registered provider route selecting the adapter instance. */
   provider: string
   model: string

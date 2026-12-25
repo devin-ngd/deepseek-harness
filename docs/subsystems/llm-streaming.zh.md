@@ -667,6 +667,8 @@ type LlmRequestPurpose = Extract<keyof LlmRequestPurposeMap, string>
  * @typeParam Purpose - declared purpose keys for callers; forwarding adapters may accept `string`.
  */
 interface GenerateOptions<Purpose extends string = LlmRequestPurpose> {
+  /** Adapter-only reminder present. Disable request caching and omit request details from diagnostics. */
+  requestLocal?: boolean
   /** Registered provider route selecting the adapter instance. */
   provider: string
   model: string
@@ -924,9 +926,10 @@ interface PreparedLlmCall {
    * preparation. The request's call-config fields must match {@link config};
    * reuse or mismatch fails with `INVALID_PREPARED_CALL`.
    * @param options - fully assembled request carrying the prepared config.
+   * @param requestContext - read a temporary reminder at final adapter dispatch, outside the waterfall.
    * @returns the chunk stream, including the `llm/stream` waterfall.
    */
-  stream(options: GenerateOptions): AsyncIterable<StreamChunk>
+  stream(options: GenerateOptions, requestContext?: () => UserMessage | undefined): AsyncIterable<StreamChunk>
 }
 ```
 

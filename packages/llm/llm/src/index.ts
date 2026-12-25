@@ -12,6 +12,7 @@ import { deepFreeze } from '@deepseek-ai/dsh-util-values'
 import type {
   GenerateOptions,
   RequestMessage,
+  UserMessage,
   LlmConfigurableProvider,
   LlmDiscoveredModel,
   LlmFailure,
@@ -33,7 +34,7 @@ import type { ResolvedRetryPolicy } from './retry-policy.ts'
 import type { ProviderRequestId } from './brand.ts'
 import { callConfigEquals } from './call-config.ts'
 import type { ConfigureCall, LlmCallConfig, LlmCallConfigAdapterDefaults } from './call-config.ts'
-import { HarnessError } from './error.ts'
+import { HarnessError, LLM_FAILURE_CODES } from './error.ts'
 import type { BuiltinLlmFailureCode } from './error.ts'
 import { normalizeLlmFailure } from './adapter-failure.ts'
 import type { OfflineReplayCounter, OfflineReplayCounts } from './offline-replay.ts'
@@ -170,9 +171,10 @@ export interface PreparedLlmCall {
    * preparation. The request's call-config fields must match {@link config};
    * reuse or mismatch fails with `INVALID_PREPARED_CALL`.
    * @param options - fully assembled request carrying the prepared config.
+   * @param requestContext - read a temporary reminder at final adapter dispatch, outside the waterfall.
    * @returns the chunk stream, including the `llm/stream` waterfall.
    */
-  stream(options: GenerateOptions): AsyncIterable<StreamChunk>
+  stream(options: GenerateOptions, requestContext?: () => UserMessage | undefined): AsyncIterable<StreamChunk>
 }
 
 /** One adapter-owned model-resolution generation bound to its eventual stream call. */
@@ -1058,7 +1060,7 @@ export class LlmRuntime extends TypertRemoteService {
         : { inputModalities: Object.freeze([...modelInfo.inputModalities]) },
       ...modelInfo.systemPromptUpdate === undefined ? {} : { systemPromptUpdate: modelInfo.systemPromptUpdate },
       ...modelInfo.toolUpdate === undefined ? {} : { toolUpdate: modelInfo.toolUpdate },
-      stream: (options: GenerateOptions): AsyncIterable<StreamChunk> => {
+      stream: (options: GenerateOptions, requestContext?: () => UserMessage | undefined): AsyncIterable<StreamChunk> => {
         if (dispatched) {
           throw new LlmError('a prepared LLM call can only be dispatched once', 'INVALID_PREPARED_CALL')
         }
@@ -1074,6 +1076,7 @@ export class LlmRuntime extends TypertRemoteService {
           config: resolvedConfig,
           modelInfo,
           dispatch: options => adapterCall.stream(options),
+          ...requestContext === undefined ? {} : { requestContext },
         })
       },
     })
@@ -1135,6 +1138,7 @@ export class LlmRuntime extends TypertRemoteService {
     prepared?: PreparedDispatch,
   ): AsyncGenerator<StreamChunk> {
     let iterator: AsyncIterator<StreamChunk>
+    let localPolicy: ResolvedRetryPolicy | undefined
     try {
       const registration = prepared?.registration ?? this.registration(options.provider)
       const adapter = registration.adapter
@@ -1187,11 +1191,29 @@ export class LlmRuntime extends TypertRemoteService {
       if (this.requiresOfflineReplay && this.registration(options.provider).adapter !== adapter) {
         throw new LlmError('offline replay adapter changed before dispatch', 'OFFLINE_REPLAY_REQUIRED')
       }
+      const input = this.forAdapter(projectedOptions, adapter)
+      let request = input
+      if (prepared?.requestContext !== undefined) {
+        options.signal?.throwIfAborted()
+        let message: UserMessage | undefined
+        try {
+          message = prepared.requestContext()
+        } catch {
+          throw new LlmError('Request context could not be resolved', 'INVALID_REQUEST')
+        }
+        options.signal?.throwIfAborted()
+        if (message !== undefined) {
+          const messages = [...input.messages, message]
+          Object.freeze(messages)
+          request = Object.freeze({ ...input, messages, requestLocal: true })
+          localPolicy = registration.retryPolicy
+        }
+      }
       if (adapter.offlineReplayCounter === undefined) this.realDispatches++
-      const stream = dispatch(this.forAdapter(projectedOptions, adapter))
+      const stream = dispatch(request)
       iterator = stream[Symbol.asyncIterator]()
     } catch (error: unknown) {
-      yield adapterFailureChunk(error, options.signal)
+      yield adapterFailureChunk(error, options.signal, localPolicy)
       return
     }
 
@@ -1203,10 +1225,10 @@ export class LlmRuntime extends TypertRemoteService {
           const next = await iterator.next()
           item = next.done
             ? { done: true }
-            : { done: false, value: next.value }
+            : { done: false, value: localPolicy === undefined ? next.value : localChunk(next.value, localPolicy) }
         } catch (error: unknown) {
           completed = true
-          yield adapterFailureChunk(error, options.signal)
+          yield adapterFailureChunk(error, options.signal, localPolicy)
           return
         }
         if (item.done) {
@@ -1219,8 +1241,12 @@ export class LlmRuntime extends TypertRemoteService {
       }
     } finally {
       if (!completed) {
-        const close = iterator.return?.bind(iterator)
-        if (close) await close()
+        try {
+          await iterator.return?.()
+        } catch (error) {
+          if (localPolicy === undefined) throw error
+          throw LlmError.fromFailure(adapterFailure(error, localPolicy))
+        }
       }
     }
   }
@@ -1256,9 +1282,63 @@ export class LlmRuntime extends TypertRemoteService {
   }
 }
 
+/** Keep retry classification and accounting without retaining provider diagnostics. */
+function localFailure(failure: LlmFailure, policy: ResolvedRetryPolicy): LlmFailure {
+  const { code, status, providerRetryAfterMs, offloadImages } = failure
+  const http = status !== undefined && Number.isInteger(status) && status >= 100 && status <= 599
+  const known = typeof code === 'string' && (Object.hasOwn(LLM_FAILURE_CODES, code)
+    || (http && code === `HTTP_${status}`)
+    || (policy.mode === 'normal' && policy.retryableCodes.includes(code)))
+  return Object.freeze({
+    code: known ? code : 'UNKNOWN',
+    message: code === 'ABORTED' ? 'Model request aborted' : 'Model request failed',
+    ...http ? { status } : {},
+    ...providerRetryAfterMs !== undefined && Number.isFinite(providerRetryAfterMs) && providerRetryAfterMs > 0
+      ? { providerRetryAfterMs } : {},
+    ...code === 'IMAGE_OFFLOAD_REQUIRED' && offloadImages !== undefined && Number.isSafeInteger(offloadImages) && offloadImages > 0
+      ? { offloadImages } : {},
+  })
+}
+
+function isTokenCount(value: number | undefined): value is number {
+  return value !== undefined && Number.isSafeInteger(value) && value >= 0 && !Object.is(value, -0)
+}
+
+/** Usage and failed finishes can carry provider echoes even before a retry. */
+function localChunk(chunk: StreamChunk, policy: ResolvedRetryPolicy): StreamChunk {
+  if (chunk.type === 'usage') {
+    const { inputTokens, outputTokens, totalTokens, cacheReadTokens, cacheWriteTokens, reasoningTokens } = chunk.usage
+    return {
+      type: 'usage',
+      usage: {
+        inputTokens: isTokenCount(inputTokens) ? inputTokens : 0,
+        outputTokens: isTokenCount(outputTokens) ? outputTokens : 0,
+        ...isTokenCount(totalTokens) ? { totalTokens } : {},
+        ...isTokenCount(cacheReadTokens) ? { cacheReadTokens } : {},
+        ...isTokenCount(cacheWriteTokens) ? { cacheWriteTokens } : {},
+        ...isTokenCount(reasoningTokens) ? { reasoningTokens } : {},
+      },
+    }
+  }
+  if (chunk.type !== 'finish') return chunk
+  const { reason } = chunk
+  if (reason.kind !== 'error' && reason.kind !== 'aborted') return chunk
+  return { type: 'finish', reason: { kind: reason.kind, failure: localFailure(reason.failure, policy) } }
+}
+
+function adapterFailure(error: unknown, policy?: ResolvedRetryPolicy): LlmFailure {
+  if (policy === undefined) return normalizeLlmFailure(error)
+  try {
+    return localFailure(normalizeLlmFailure(error), policy)
+  } catch {
+    // Even inspecting a foreign error can throw with the request in its message.
+    return Object.freeze({ code: 'UNKNOWN', message: 'Model request failed' })
+  }
+}
+
 /** Convert one adapter throw into the stream protocol's terminal outcome. */
-function adapterFailureChunk(error: unknown, signal?: AbortSignal): StreamChunk {
-  const failure = normalizeLlmFailure(error)
+function adapterFailureChunk(error: unknown, signal?: AbortSignal, policy?: ResolvedRetryPolicy): StreamChunk {
+  const failure = adapterFailure(error, policy)
   return {
     type: 'finish',
     reason: signal?.aborted || failure.code === 'ABORTED'
@@ -1285,6 +1365,7 @@ interface AdapterRegistration {
 }
 
 interface PreparedDispatch {
+  readonly requestContext?: () => UserMessage | undefined
   readonly registration: AdapterRegistration
   readonly config: LlmCallConfig
   readonly modelInfo: LlmResolvedModelInfo

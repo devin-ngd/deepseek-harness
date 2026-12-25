@@ -293,6 +293,48 @@ function requestHeaders(
   }
 }
 
+/** Only protocol values may reach SDK response logs before onResponse. */
+function localResponseHeaders(source: Headers): Headers {
+  const headers = new Headers()
+  const media = source.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase()
+  if (media === 'text/event-stream' || media === 'application/json') headers.set('content-type', media)
+  const retry = source.get('x-should-retry')
+  if (retry === 'true' || retry === 'false') headers.set('x-should-retry', retry)
+  for (const key of ['retry-after-ms', 'retry-after']) {
+    const raw = source.get(key)
+    if (raw === null) continue
+    const value = Number.parseFloat(raw)
+    if (Number.isFinite(value)) headers.set(key, String(value))
+    else if (key === 'retry-after' && Number.isNaN(value) && Number.isFinite(Date.parse(raw))) {
+      headers.set(key, new Date(raw).toUTCString())
+    }
+  }
+  return headers
+}
+
+/** SDKs print unparsed errors. Keep details in parsed errors for classification. */
+async function localErrorBody(response: Response): Promise<string> {
+  const text = await response.text().catch(() => 'Failed to read error response')
+  try {
+    if (JSON.parse(text)) return text
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error
+  }
+  return JSON.stringify({ error: { message: text } })
+}
+
+/** Keep successful streams live while omitting URLs, status text and opaque headers. */
+const localFetch: typeof fetch = async (input, init) => {
+  const response = await fetch(input, init).catch((error: unknown) => {
+    if (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')) {
+      throw new DOMException(error.name, error.name)
+    }
+    throw /* plain-error: Fetch consumers classify network failures by TypeError. */ new TypeError('fetch failed')
+  })
+  const body = response.ok || response.body === null ? response.body : await localErrorBody(response)
+  return new Response(body, { status: response.status, headers: localResponseHeaders(response.headers) })
+}
+
 /**
  * pi-ai-backed multi-provider adapter. Each operation reads the current
  * profiles, so a configuration change reaches the next request without a
@@ -523,11 +565,16 @@ export class PiAiAdapter extends LlmAdapter {
         onResponse: (response) => { lastResponse = response },
         ...options.temperature === undefined ? {} : { temperature: options.temperature },
         ...options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens },
-        ...options.sessionId === undefined ? {} : { sessionId: String(options.sessionId) },
+        ...options.sessionId === undefined || options.requestLocal ? {} : { sessionId: String(options.sessionId) },
+        ...options.requestLocal ? { cacheRetention: 'none' } : {},
+        ...options.requestLocal && ['openai-completions', 'openai-responses', 'anthropic-messages'].includes(model.api)
+          ? { fetch: localFetch } : {},
         signal: watchdog.signal,
         headers: requestHeaders(profile.headers, options, model.baseUrl, this.config.prepareHeaders),
       })
-      const chunks = toStreamChunks(events, model.contextWindow, options.signal, model.id, digest, () => lastResponse)
+      const chunks = toStreamChunks(
+        events, model.contextWindow, options.signal, model.id, options.requestLocal ? undefined : digest, () => lastResponse,
+      )
       const iterator = chunks[Symbol.asyncIterator]()
       let exhausted = false
       try {

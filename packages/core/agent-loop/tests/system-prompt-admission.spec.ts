@@ -110,6 +110,32 @@ function expectPlain(request: GenerateOptions, prompt: string) {
 }
 
 describe('prepared-route prompt admission', () => {
+  it('keeps foreground reminders out of replay, ordinary follow-ups and failed provider diagnostics', async () => {
+    const { ctx, agent, capable } = await harness()
+    const text = vi.fn(() => 'private reminder </SYSTEM-reminder >')
+    ctx.systemPrompt.requestContext({ name: 'local', order: 1, text })
+    const foreground = async () => {
+      const source = { kind: 'user' as const, interaction: 'foreground' as const }
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: 'ask' }], source }))
+      await agent.whenIdle()
+    }
+    await foreground()
+    expect(capable.requests[0]?.requestLocal).toBe(true)
+    expect(capable.requests[0]?.messages.at(-1)).toMatchObject({
+      content: [{ text: '<system-reminder>\nAdditional context for this request only.\n\nprivate reminder <\\/SYSTEM-reminder >\n</system-reminder>' }],
+    })
+    await send(agent, 'ordinary')
+    expect(text).toHaveBeenCalledOnce()
+    expect(JSON.stringify(capable.requests[1])).not.toContain('private reminder')
+    text.mockImplementation(() => { throw new Error('private reminder') })
+    await foreground()
+    expect(capable.requests).toHaveLength(2)
+    expect(agent.session.snapshotEvents().at(-1)).toMatchObject({
+      type: 'turn/end', data: { reason: { kind: 'error', error: { code: 'INVALID_REQUEST' } } },
+    })
+    expect(JSON.stringify(agent.session.snapshotEvents())).not.toContain('private reminder')
+  })
+
   describe.each(['addition-only', 'in-history'] as const)('prompt/tool admission with %s updates', (toolUpdate) => {
     it.each(['simultaneous', 'after-prompt-update'] as const)('preserves earlier input and defers additions: %s', async (timing) => {
       const h = await harness()

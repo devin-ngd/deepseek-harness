@@ -1,6 +1,6 @@
 /**
- * Default Agent driver over queued turns and step-boundary input. Every request
- * is derived from the session log.
+ * Default Agent driver over queued turns and step-boundary input. The logged
+ * request precedes optional foreground reminders for the adapter.
  * @module dsh-agent-loop/agent
  */
 
@@ -23,6 +23,7 @@ import {
   LlmError,
   createAssistantMessage,
   createDeveloperMessage,
+  createUserMessage,
   errorChain,
   markAgentLoopRequest,
 } from '@deepseek-ai/dsh-llm'
@@ -65,6 +66,7 @@ type PreparedStep =
   | { kind: 'reject' }
   | {
     kind: 'enter'
+    ownerInput: boolean
     messages: UserMessage[]
     startsRequestSeries?: true
     assembly: PromptAssembly
@@ -310,6 +312,7 @@ export class ReactLoopAgent implements Agent {
     const signal = this.phase.abort.signal
     const wakingMessage = target === 'next-turn' ? this.inbox.nextTurn[0] : undefined
     const claimed = this.inbox.claim(target, position.turn)
+    const ownerInput = claimed.every(message => !('principal' in message.source))
     const selection = this.model.current()
     if (selection === undefined) {
       throw new Error(`agent "${this.id}" has no provider/model: set AgentOptions.provider and AgentOptions.model or record a model selection`)
@@ -332,7 +335,7 @@ export class ReactLoopAgent implements Agent {
     )
     signal.throwIfAborted()
     if (decision.kind === 'reject') return decision
-    return { ...decision, assembly, selection, toolStep, ...(wakingMessage === undefined ? {} : { wakingMessage }) }
+    return { ...decision, ownerInput, assembly, selection, toolStep, ...(wakingMessage === undefined ? {} : { wakingMessage }) }
   }
 
   /** Open one turn before claiming its first proposed step. */
@@ -353,6 +356,7 @@ export class ReactLoopAgent implements Agent {
     let turnEnds: TurnEndReason | null = null
     let target: InboxTarget = 'next-turn'
     let foreground = false
+    let ownerTurn = true
     try {
       while (true) {
         signal.throwIfAborted()
@@ -369,6 +373,7 @@ export class ReactLoopAgent implements Agent {
             && 'interaction' in source && source.interaction === 'foreground'
             && decision.messages.some(message => message.id === decision.wakingMessage?.id)
         }
+        ownerTurn &&= decision.ownerInput && decision.messages.every(message => !('principal' in message.source))
         if (foreground && decision.messages.some(message => !permitsForegroundRetry(message))) foreground = false
         if (turnEnds && decision.messages.length === 0) break
         // A removed waking message or an enter decision rewritten to empty
@@ -388,7 +393,7 @@ export class ReactLoopAgent implements Agent {
         try {
           // max-tokens is sticky: once any step hits the ceiling, later steps
           // that complete normally must not downgrade the turn outcome.
-          const stepEnd = await this.step(decision, foreground)
+          const stepEnd = await this.step(decision, foreground, ownerTurn)
           // max-tokens stays sticky: a later completed step must not
           // downgrade the turn outcome.
           if (turnEnds === null || turnEnds.kind !== 'max-tokens') turnEnds = stepEnd
@@ -457,7 +462,7 @@ export class ReactLoopAgent implements Agent {
     return true
   }
 
-  private async step(decision: Extract<PreparedStep, { kind: 'enter' }>, foreground: boolean): Promise<StepEndReason | null> {
+  private async step(decision: Extract<PreparedStep, { kind: 'enter' }>, foreground: boolean, ownerTurn: boolean): Promise<StepEndReason | null> {
     /* v8 ignore next -- private callers establish the running phase before executing a step */
     if (this.phase.kind !== 'running') throw new Error(`agent "${this.id}": step outside running phase`)
     const { turn, step, abort: { signal } } = this.phase
@@ -473,8 +478,10 @@ export class ReactLoopAgent implements Agent {
       if (timer !== undefined) clearTimeout(timer)
       timer = undefined; deadline = undefined; retryFailure = undefined
     }
+    const allowsRequestContext = () => foreground && ownerTurn
     const stopForBackground = foreground ? this.ctx.on('agent/inbox/inserted', ({ agent, message }) => {
       if (agent !== this || !this.inbox.nextStep.some(item => item.id === message.id)) return
+      if ('principal' in message.source) ownerTurn = false
       if (!permitsForegroundRetry(message)) {
         foreground = false
         if (deadline?.signal.aborted !== true) clearDeadline()
@@ -523,7 +530,19 @@ export class ReactLoopAgent implements Agent {
         )
         let started = false
         try {
-          const stream = preparedCall?.stream(request) ?? this.loopCtx.llm.stream(request)
+          const stream = preparedCall?.stream(request, () => {
+            if (!allowsRequestContext()) return undefined
+            const sections = this.loopCtx.systemPrompt.requestSections(assembly, {
+              ...assembleContextFor(this, signal), modelSelection: decision.selection,
+            })
+            if (!allowsRequestContext() || sections.length === 0) return undefined
+            const body = sections.map(section => section.text).join('\n\n')
+              .replace(/<\/system-reminder\s*>/gi, tag => '<\\' + tag.slice(1))
+            return createUserMessage({
+              content: [{ type: 'text', text: '<system-reminder>\nAdditional context for this request only.\n\n' + body + '\n</system-reminder>' }],
+              source: { kind: 'runtime-context', form: 'snapshot', sections },
+            })
+          }) ?? this.loopCtx.llm.stream(request)
           attemptSignal.throwIfAborted()
           live.start()
           started = true

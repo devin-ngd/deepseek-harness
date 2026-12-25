@@ -461,6 +461,7 @@ class PromptLayer implements ScopeLayer {
   /** Same-name registrations in insertion order; disposal removes the exact entry. */
   readonly sections = new Map<string, SectionRegistration[]>()
   readonly contexts: NamedEntries<PromptContext>
+  readonly requestContexts: NamedEntries<PromptContext>
   readonly runtimeContextSuppressors = new AnonymousEntries<true>()
   readonly toolProviders = new AnonymousEntries<ToolProvider>()
   readonly variables: NamedEntries<VariableProvider>
@@ -470,9 +471,11 @@ class PromptLayer implements ScopeLayer {
    * @param scope - the scoped owner, or `undefined` for global registrations.
    */
   constructor(scope: ScopeKey | undefined) {
-    this.contexts = new NamedEntries(name => new Error(scope === undefined
+    const entries = () => new NamedEntries<PromptContext>(name => new Error(scope === undefined
       ? `prompt context "${name}" is already registered (for a per-agent override, register through that agent's \`agent.ctx\` instead)`
       : `prompt context "${name}" is already registered in this scope`))
+    this.contexts = entries()
+    this.requestContexts = entries()
     this.variables = new NamedEntries(name => new Error(scope === undefined
       ? `prompt variable "${name}" is already registered (for a per-agent value, register through that agent's \`agent.ctx\` instead)`
       : `prompt variable "${name}" is already registered in this scope`))
@@ -482,6 +485,7 @@ class PromptLayer implements ScopeLayer {
   isEmpty(): boolean {
     return this.sections.size === 0
       && this.contexts.isEmpty()
+      && this.requestContexts.isEmpty()
       && this.runtimeContextSuppressors.isEmpty()
       && this.toolProviders.isEmpty()
       && this.variables.isEmpty()
@@ -593,13 +597,28 @@ export class SystemPrompt extends Service {
    * @returns the exact Cordis effect disposer.
    */
   context(context: PromptContext): () => void {
+    return this.registerContext(context, 'contexts')
+  }
+
+  /**
+   * Contribute a temporary reminder to foreground owner requests. Providers
+   * must read current inputs synchronously and may run again on each retry.
+   * Suppression applies even to entries marked required.
+   * @param context - contribution scoped separately from logged runtime facts.
+   * @returns the registration disposer.
+   */
+  requestContext(context: PromptContext): () => void {
+    return this.registerContext(context, 'requestContexts')
+  }
+
+  private registerContext(context: PromptContext, registry: 'contexts' | 'requestContexts'): () => void {
     if (!Number.isFinite(context.order)) {
       throw new TypeError(`prompt context "${context.name}" order must be a finite number`)
     }
     return this.layers.effect(
       this.ctx,
-      layer => layer.contexts.insert(context.name, context),
-      { label: 'systemPrompt.context()' },
+      layer => layer[registry].insert(context.name, context),
+      { label: registry === 'contexts' ? 'systemPrompt.context()' : 'systemPrompt.requestContext()' },
     )
   }
 
@@ -651,6 +670,26 @@ export class SystemPrompt extends Service {
     )
   }
 
+  private runtimeSuppressed(scope: ScopeKey | undefined): boolean {
+    return !this.layers.global.runtimeContextSuppressors.isEmpty()
+      || this.layers.chainLayers(scope).some(layer => !layer.runtimeContextSuppressors.isEmpty())
+  }
+
+  /**
+   * Resolve temporary reminders without changing the logged assembly.
+   * @param assembly - accepted prompt with the step's interpolation variables.
+   * @param context - live Agent and turn at dispatch.
+   * @returns sections for this attempt only.
+   */
+  requestSections(assembly: PromptAssembly, context: AssembleContext): ContextSnapshotSection[] {
+    if (this.runtimeSuppressed(context.scope)) return []
+    const providers = this.layers.merge(context.scope, layer => layer.requestContexts)
+    if (providers.size === 0) return []
+    const contexts = [...providers.values()].sort((a, b) => a.order - b.order)
+      .map(entry => resolveContext(entry, { ...context }))
+    return renderContextSections({ ...assembly, contexts })
+  }
+
   /**
    * Refresh accepted registered runtime facts for request admission. Contexts
    * added only by the assembly waterfall retain their accepted values. Current
@@ -663,8 +702,7 @@ export class SystemPrompt extends Service {
    */
   refreshContext(assembly: PromptAssembly, context: AssembleContext = {}): PromptAssembly {
     const providers = this.layers.merge(context.scope, layer => layer.contexts)
-    const suppressed = !this.layers.global.runtimeContextSuppressors.isEmpty()
-      || this.layers.chainLayers(context.scope).some(layer => !layer.runtimeContextSuppressors.isEmpty())
+    const suppressed = this.runtimeSuppressed(context.scope)
     const required = new Map([...providers].filter(([, entry]) => entry.required === true))
     const contexts: AssembledContext[] = []
     for (const accepted of assembly.contexts) {

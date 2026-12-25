@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { StreamChunk } from '@deepseek-ai/dsh-llm'
 
 const streamSimple = vi.hoisted(() => vi.fn())
@@ -32,17 +34,42 @@ function gatewayAdapter(): PiAiAdapter {
   })
 }
 
-async function drain(adapter: PiAiAdapter): Promise<StreamChunk[]> {
+async function drain(adapter: PiAiAdapter, requestLocal = false): Promise<StreamChunk[]> {
   const chunks: StreamChunk[] = []
   for await (const chunk of adapter.stream({
     provider: 'local-gateway',
     model: 'local-model',
     messages: [],
+    ...requestLocal ? { requestLocal, sessionId: brandString<SessionId>('private') } : {},
   })) chunks.push(chunk)
   return chunks
 }
 
 describe('pi-ai SDK retry boundary', () => {
+  it('disables session caching and limits SDK diagnostics for temporary reminders', async () => {
+    streamSimple.mockImplementation(() => { throw new Error('mock SDK boundary') })
+    await drain(gatewayAdapter(), true)
+    const options = streamSimple.mock.calls[0]?.[2] as { fetch: typeof fetch }
+    expect(options).toMatchObject({ cacheRetention: 'none' })
+    expect(options).not.toHaveProperty('sessionId')
+    const network = vi.spyOn(globalThis, 'fetch')
+    try {
+      network.mockResolvedValueOnce(new Response('unparsed', {
+        status: 429, statusText: 'private', headers: {
+          'content-type': 'application/json; private', 'x-request-id': 'private', 'retry-after': '3',
+        },
+      }))
+      const response = await options.fetch('https://example.invalid')
+      expect(response.statusText).toBe('')
+      expect(Object.fromEntries(response.headers)).toEqual({ 'content-type': 'application/json', 'retry-after': '3' })
+      expect(await response.json()).toEqual({ error: { message: 'unparsed' } })
+      network.mockRejectedValueOnce(new TypeError('private'))
+      await expect(options.fetch('https://example.invalid')).rejects.toThrow('fetch failed')
+    } finally {
+      network.mockRestore()
+    }
+  })
+
   it('pins one SDK attempt even when the installed provider currently defaults to zero retries', async () => {
     streamSimple.mockImplementation(() => { throw new Error('mock SDK boundary') })
 
