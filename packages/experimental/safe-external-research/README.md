@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Research a public question with a fresh worker that can only read approved sources and submit evidence. Configure the trusted shared Skill directory, model route, source prefixes, and budgets before enabling the entry. The host validates result v1 and reports `research-tool-policy` protection independently of the worker. This experimental mode protects the worker's model tool path and consumes additional model requests.
+Research a public question with a fresh worker that can only read approved sources and submit evidence. Configure the trusted shared Skill directory, model route, source prefixes, and budgets before enabling the entry. The host validates result v1 and reports `research-tool-policy` protection independently of the worker. This experimental mode protects the worker's model tool path and consumes additional model requests. The plugin registers its own guidance when enabled.
 
 ## Table of Contents
 

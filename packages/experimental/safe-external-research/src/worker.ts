@@ -66,7 +66,10 @@ export function workerGuard(
     else if (execution.agent !== agent || execution.parent !== undefined) code = 'RESEARCH_CALLER'
     else if (!definitions.has(execution.name) || tools.get(execution.name, agent) !== definitions.get(execution.name)) code = 'RESEARCH_TOOL_DENIED'
     else {
-      const schema = execution.name === 'research_read' ? readArgs : execution.name === 'research_search' ? emptyArgs : submitArgs
+      const schema = (() => {
+        if (execution.name === 'research_read') return readArgs
+        return execution.name === 'research_search' ? emptyArgs : submitArgs
+      })()
       if (!schema.safeParse(execution.arguments).success) code = 'RESEARCH_TOOL_ARGUMENTS'
     }
     if (code !== undefined) audit({ operation: 'tool', target: definitions.has(execution.name) ? execution.name : 'unapproved-tool', code, protection: 'research-tool-policy' })

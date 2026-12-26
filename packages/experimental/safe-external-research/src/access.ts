@@ -97,7 +97,10 @@ export class ResearchAccess {
       this.record(operation, target, 'READ')
       return body
     } catch (error: unknown) {
-      const code = error instanceof ResearchError ? error.code : this.signal.aborted ? 'RESEARCH_CANCELLED' : 'RESEARCH_FETCH_FAILED'
+      const code = (() => {
+        if (error instanceof ResearchError) return error.code
+        return this.signal.aborted ? 'RESEARCH_CANCELLED' : 'RESEARCH_FETCH_FAILED'
+      })()
       this.record(operation, target, code)
       throw new ResearchError(code)
     }
