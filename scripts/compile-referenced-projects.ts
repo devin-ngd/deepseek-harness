@@ -277,7 +277,7 @@ export async function checkHostFresh(root: string, compiler = resolveCommandComp
   await runStepAsync(root, {
     id: 'host-src',
     label: 'Host aggregate check',
-    displayCommand: 'tsc -p tsconfig.host.json',
+    displayCommand: 'tsc-compat -p tsconfig.host.json',
     command: process.execPath,
     args: implementationArgs(compiler, aggregateCheckArgs('host')),
     needs: [],

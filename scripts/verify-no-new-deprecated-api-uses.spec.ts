@@ -173,6 +173,21 @@ export type OldProperty = Options['old']
     expect(uses.filter(use => use.api.endsWith('#Legacy.old'))).toHaveLength(2)
   })
 
+  it('checks separately built Harmony modules and root CommonJS scripts for deprecated calls', () => {
+    const root = fixture()
+    for (const file of ['clients/harmony-mobile/src/use.ts', 'clients/harmony-mobile/desktop-plugin/client/use.ts', '.probe.cjs']) {
+      const source = file.split('/').slice(1).map(() => '../').join('') + 'packages/example/src/api'
+      const call = file.endsWith('.cjs')
+        ? `const api = require('./${source}')\napi.oldCall()\n`
+        : `import { oldCall } from '${source}'\noldCall()\n`
+      writeFixture(root, file, call)
+    }
+    const files = scanDeprecatedApiUses(root).map(use => use.file)
+    expect(files).toEqual(expect.arrayContaining([
+      'clients/harmony-mobile/src/use.ts', 'clients/harmony-mobile/desktop-plugin/client/use.ts', '.probe.cjs',
+    ]))
+  })
+
   it('rejects production source outside both compiler faces', () => {
     const root = fixture()
     const hostOnly = compilerConfig.replace('packages/**/*.ts', 'packages/example/src/api.ts')

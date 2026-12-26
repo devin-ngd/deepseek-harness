@@ -113,13 +113,16 @@ export class TypeScriptProject {
   /**
    * @param projectRoot - repository root the program is seeded and reported from.
    * @param face - which compiler face aggregate to flatten.
+   * @param additionalRoots - source files checked by a separate build with the same compiler face.
    */
   readonly projectRoot: string
 
-  constructor(projectRoot: string, face: CompilerFace = 'host') {
+  constructor(projectRoot: string, face: CompilerFace = 'host', additionalRoots: readonly string[] = []) {
     this.projectRoot = projectRoot
     const graph = loadProjectGraph(projectRoot, face)
-    this.program = ts.createProgram(graph.rootNames, semanticCompilerOptions(graph.options))
+    const options = semanticCompilerOptions(graph.options)
+    if (additionalRoots.some(file => file.endsWith('.cjs'))) options.allowJs = true
+    this.program = ts.createProgram([...graph.rootNames, ...additionalRoots], options)
     this.checker = this.program.getTypeChecker()
   }
 

@@ -309,7 +309,15 @@ export function scanDeprecatedApiUses(repoRoot: string): DeprecatedApiUse[] {
   const uses = new Map<string, DeprecatedApiUse>()
   const scanned = new Set<string>()
   for (const face of FACES) {
-    const project = new TypeScriptProject(repoRoot, face)
+    // Harmony builds independently. Its Desktop renderer uses Client declarations.
+    const additionalRoots = inventory.filter((file) => {
+      if (!isScannedSource(file)) return false
+      if (file.startsWith('clients/harmony-mobile/')) {
+        return file.startsWith('clients/harmony-mobile/desktop-plugin/client/') === (face === 'client')
+      }
+      return face === 'host' && !file.includes('/') && file.endsWith('.cjs')
+    }).map(file => resolve(repoRoot, file))
+    const project = new TypeScriptProject(repoRoot, face, additionalRoots)
     scanProject(project, repoRoot, inventorySet, uses, scanned)
   }
   const missing = inventory.filter(file => isScannedSource(file) && !scanned.has(file))

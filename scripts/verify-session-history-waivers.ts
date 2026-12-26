@@ -65,9 +65,11 @@ export function findHistoryWaivers(file: string, text: string): HistoryWaiver[] 
   const calls: HistoryWaiver[] = []
   const visit = (node: ts.Node): void => {
     if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
-      const name = ts.isPropertyAccessExpression(node) ? node.name.text
-        : ts.isStringLiteral(node.argumentExpression) || ts.isNoSubstitutionTemplateLiteral(node.argumentExpression)
+      const name = (() => {
+        if (ts.isPropertyAccessExpression(node)) return node.name.text
+        return ts.isStringLiteral(node.argumentExpression) || ts.isNoSubstitutionTemplateLiteral(node.argumentExpression)
           ? node.argumentExpression.text : undefined
+      })()
       const position = ts.isPropertyAccessExpression(node) ? node.name.getStart(source) : node.argumentExpression.getStart(source)
       const line = source.getLineAndCharacterOfPosition(position).line
       if (name !== undefined && names.has(name) && disabled.has(line)) {

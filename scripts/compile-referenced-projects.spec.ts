@@ -253,7 +253,7 @@ describe('package project compilation', () => {
     writeFileSync(join(leaf, 'src/b.d.ts'), 'export type Value = number\n')
     const source = join(leaf, 'src/index.ts')
     writeFileSync(source, 'import type { Value } from "@fixture/type"\nexport const value: Value = "valid"\n')
-    const incremental = () => spawnSync(process.execPath, [compiler, '-b', leaf], { cwd: root, encoding: 'utf8' })
+    const incremental = () => spawnSync(process.execPath, implementationArgs(compiler, ['-b', leaf]), { cwd: root, encoding: 'utf8' })
     const forced = () => spawnSync(process.execPath, implementationArgs('typescript6', referencedProjectsArgs(root, 'host', 'checked', true)), { cwd: root, encoding: 'utf8' })
     const old = new Date('2000-01-01T00:00:00Z')
 
