@@ -602,8 +602,7 @@
     "9848f63e0eca131887ec975e9f75f692d116b89bf8ba485b4896d2815c53a3e2": 1
   },
   "packages/client/ui-chat/src/client/chat/ChatNodeSeat.tsx": {
-    "60322f2a511f75029b4518cb7b1fa54f982495ab4dae41b020b19eb104eac5ca": 1,
-    "eb1302dc1942aab1d7b2907a799f41b921a7c43b52f37193cabf0dd1b2dea81a": 1
+    "60322f2a511f75029b4518cb7b1fa54f982495ab4dae41b020b19eb104eac5ca": 1
   },
   "packages/client/ui-chat/src/client/chat/ChatView.tsx": {
     "2b1b8dcdd757829428ca1aa5c6e7103056d8ae040f5574daa5d737196ca60441": 1,
@@ -908,9 +907,6 @@
   },
   "packages/client/ui-permission-presets/src/client/PermissionRow.tsx": {
     "64fa06db95a61c820ca3289e4b456e1f5b8e61289e7c8999f0391fca430e600d": 1
-  },
-  "packages/client/ui-plan/src/client/plan-definition.ts": {
-    "542424d67ed28efc08f7812aa934e58c53255239b9e2d9c6abca54d82e734174": 1
   },
   "packages/client/ui-plan/src/client/PlanPreview.tsx": {
     "0dbdc05673c60df929c68a95f32539452ea08569d2b4673ce7636154214aab2b": 1,
