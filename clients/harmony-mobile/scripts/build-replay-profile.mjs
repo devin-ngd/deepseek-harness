@@ -8,7 +8,19 @@ const renewal=process.argv.slice(2).join('')==='--renewal-field'
 const alpha4=renewal||process.argv.slice(2).join('')==='--field-interaction-alpha4'
 const fieldInteraction=alpha4||process.argv.slice(2).join('')==='--field-interaction'
 const protectedWorld=fieldInteraction||process.argv.slice(2).join('')==='--protected-world', wiring=protectedWorld||process.argv.slice(2).join('')==='--first-use-wiring';if(process.argv.length>2&&!wiring)throw new Error('unknown build mode')
-const project=resolve('.'),root=JSON.parse(await readFile('source.json','utf8')).dshRoot,require=createRequire(join(root,'package.json')),esbuild=require(require.resolve('esbuild',{paths:[join(root,'node_modules/.pnpm')]})),stage=resolve(renewal?'.build/phase69-desktop-candidate':alpha4?'.build/field-interaction-alpha4-candidate':fieldInteraction?'.build/field-interaction-candidate':protectedWorld?'.build/protected-world-candidate':wiring?'.build/first-use-wiring-candidate':'.build/source-replay-candidate'),version=renewal?'0.0.0-first-use.6-alpha4':alpha4?'0.0.0-first-use.5-alpha4':fieldInteraction?'0.0.0-first-use.4':protectedWorld?'0.0.0-first-use.3':wiring?'0.0.0-first-use.2':'0.0.0-first-use.1'
+const project=resolve('.'),root=JSON.parse(await readFile('source.json','utf8')).dshRoot,require=createRequire(join(root,'package.json')),esbuild=require(require.resolve('esbuild',{paths:[join(root,'node_modules/.pnpm')]})),stage=resolve((() => {
+  if (renewal) return '.build/phase69-desktop-candidate';
+  if (alpha4) return '.build/field-interaction-alpha4-candidate';
+  if (fieldInteraction) return '.build/field-interaction-candidate';
+  if (protectedWorld) return '.build/protected-world-candidate';
+  return wiring?'.build/first-use-wiring-candidate':'.build/source-replay-candidate';
+})()),version=(() => {
+  if (renewal) return '0.0.0-first-use.6-alpha4';
+  if (alpha4) return '0.0.0-first-use.5-alpha4';
+  if (fieldInteraction) return '0.0.0-first-use.4';
+  if (protectedWorld) return '0.0.0-first-use.3';
+  return wiring?'0.0.0-first-use.2':'0.0.0-first-use.1';
+})()
 const dshVersion=JSON.parse(await readFile(join(root,'apps/cli/package.json'),'utf8')).version
 if(alpha4&&dshVersion!=='0.2.1-alpha.4')throw new Error('alpha.4 source version required')
 await mkdir(join(stage,'runtime/node_modules'),{recursive:true})
@@ -23,7 +35,10 @@ try { await unlink(join(app,'lib/worker.cjs')) } catch (error) { if (error.code 
 await writeFile(join(app,'package.json'),JSON.stringify({name:'@local/dsh-harmony-replay',version,type:'module',main:'lib/index.js',dsh:{bundle:{patch:'./cordis.patch.yml'}},dependencies:{}},null,2)+'\n')
 await writeFile(join(app,'cordis.patch.yml'),"- insert:\n    - id: fixed-harmony-mobile-replay\n      name: '@local/dsh-harmony-replay'\n")
 await cp(join(root,'packages/test-support/llm-replay/tests/fixtures/offline-four.v4.jsonl'),join(app,'assets/offline-four.v4.jsonl'));await cp('integration/cordis.yml',join(app,'assets/cordis.yml'));await cp('replay-profile/launch.mjs',join(stage,'launch.mjs'));await cp(join(root,'LICENSE'),join(stage,'LICENSE'))
-if(fieldInteraction){const {packageFieldBrowserAssets}=await import('./field-browser-assets.mjs');await packageFieldBrowserAssets(stage,renewal?'evidence/phase69-core-build.json':alpha4?'evidence/phase63-core-build-verified.json':'evidence/phase42-core-build.json')}
+if(fieldInteraction){const {packageFieldBrowserAssets}=await import('./field-browser-assets.mjs');await packageFieldBrowserAssets(stage,(() => {
+  if (renewal) return 'evidence/phase69-core-build.json';
+  return alpha4?'evidence/phase63-core-build-verified.json':'evidence/phase42-core-build.json';
+})())}
 if(wiring)for(const name of ['field-launch.mjs','field.disabled.json','field.enabled.example.json','FIELD.md'])await cp(join(project,'replay-profile',name),join(stage,name))
 if(process.platform!=='win32'||process.arch!=='x64')throw new Error('This first candidate targets the measured Windows x64 host only')
 const nativePackages=[],seen=new Set()

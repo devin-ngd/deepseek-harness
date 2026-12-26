@@ -23,7 +23,12 @@ async function layout(label) {
   const report = JSON.stringify({ maskedReference, observedAt: new Date().toISOString(), nodes: publicNodes(nodes) }, null, 2) + '\n'; await writeFile(local, report); await writeFile('evidence/phase61-layout-' + label + '.json', report); return nodes
 }
 function bounds(row) { const match = /^\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]$/.exec(row.bounds); if (!match || row.visible !== 'true' || row.enabled === 'false') throw new Error('visible enabled control required'); const [left, top, right, bottom] = match.slice(1).map(Number); if (left < 0 || top < 0 || right <= left || bottom <= top) throw new Error('control not on screen'); return { x: Math.floor((left + right) / 2), y: Math.floor((top + bottom) / 2) } }
-function select(nodes, selector) { const rows = nodes.filter(row => (selector.startsWith('id:') ? row.id === selector.slice(3) : selector.startsWith('text:') ? row.text === selector.slice(5) : selector.startsWith('hint:') ? row.hint === selector.slice(5) : selector === 'type:Checkbox' ? row.type === 'Checkbox' : false) && row.visible === 'true'); if (rows.length !== 1) throw new Error('unique selected control required: ' + selector); return rows[0] }
+function select(nodes, selector) { const rows = nodes.filter(row => ((() => {
+  if (selector.startsWith('id:')) return row.id === selector.slice(3);
+  if (selector.startsWith('text:')) return row.text === selector.slice(5);
+  if (selector.startsWith('hint:')) return row.hint === selector.slice(5);
+  return selector === 'type:Checkbox' ? row.type === 'Checkbox' : false;
+})()) && row.visible === 'true'); if (rows.length !== 1) throw new Error('unique selected control required: ' + selector); return rows[0] }
 if (command === 'inspect') {
   const metadataText = device('shell', 'bm', 'dump', '-n', bundle), metadata = JSON.parse(metadataText.slice(metadataText.indexOf('{'))), record = { observedAt: new Date().toISOString(), maskedReference, model: device('shell', 'param', 'get', 'const.product.model').trim(), os: device('shell', 'param', 'get', 'const.ohos.fullname').trim(), api: device('shell', 'param', 'get', 'const.ohos.apiversion').trim(), bundle: metadata.applicationInfo?.bundleName ?? metadata.name ?? bundle, versionName: metadata.versionName, versionCode: metadata.versionCode, pid: device('shell', 'pidof', bundle).trim() }
   await writeFile('evidence/phase61-device-' + (parameters[0] === 'final' ? 'final' : 'inspect') + '.json', JSON.stringify(record, null, 2) + '\n'); console.log(JSON.stringify(record))

@@ -8,7 +8,10 @@ import { createRequire } from 'node:module'
 const bootReview = process.argv[2] === '--boot-review'
 const [path, buildPath, installPath, productBuildPath] = process.argv.slice(bootReview ? 3 : 2)
 const exact = bootReview && process.argv.length === 7
-assert.equal(process.argv.length, exact ? 7 : bootReview ? 4 : 3)
+assert.equal(process.argv.length, (() => {
+  if (exact) return 7;
+  return bootReview ? 4 : 3;
+})())
 assert.match(path, /^evidence\/workspace-installed-native-cipher-official-[^/]+\.json$/)
 const json = async path => JSON.parse(await readFile(path, 'utf8')), sha = bytes => createHash('sha256').update(bytes).digest('hex')
 const record = await json(path), native = await json(join(record.world, 'native-acceptance/result.json'))
@@ -154,5 +157,10 @@ const validation = { passed: true, fullGoalComplete: false, nativeChecks: native
   baseNativeCipherValidation: basePointer, testHapSha256, files,
   limits: ['installed runtime snapshot; no independent npm tarball or upstream release authenticity check', 'package own files inventoried; node_modules dependency edges excluded', 'translation endpoint uses fixed synthetic localhost responses', 'software test identity and opaque encrypted frames over HTTP loopback; no HUKS/WSS or physical phone', 'one unchanged official plugin; arbitrary third-party plugins remain unverified', 'no keyboard or memory performance qualification'] }
 const output = join(destination, 'validation.json'); await writeFile(output, JSON.stringify(validation, null, 2) + '\n', { flag: 'wx' })
-await writeFile(candidateLabel ? 'evidence/workspace-native-official-' + candidateLabel + '-validation.json' : packaged ? 'evidence/workspace-native-official-packaged-validation.json' : exact ? 'evidence/workspace-native-official-current-validation.json' : bootReview ? 'evidence/workspace-native-official-boot-validation.json' : 'evidence/workspace-official-validation.json', JSON.stringify({ path: output, sha256: sha(await readFile(output)), fullGoalComplete: false }, null, 2) + '\n')
+await writeFile((() => {
+  if (candidateLabel) return 'evidence/workspace-native-official-' + candidateLabel + '-validation.json';
+  if (packaged) return 'evidence/workspace-native-official-packaged-validation.json';
+  if (exact) return 'evidence/workspace-native-official-current-validation.json';
+  return bootReview ? 'evidence/workspace-native-official-boot-validation.json' : 'evidence/workspace-official-validation.json';
+})(), JSON.stringify({ path: output, sha256: sha(await readFile(output)), fullGoalComplete: false }, null, 2) + '\n')
 console.log(JSON.stringify({ passed: true, destination, ownPackageFiles: 33, files: files.length }))

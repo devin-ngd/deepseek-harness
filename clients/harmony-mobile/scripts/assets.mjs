@@ -1,6 +1,6 @@
 /** Generate HAP-local fixture resources and a browser-only interactive lab from upstream source. */
 import { mkdir, readFile, writeFile, copyFile } from 'node:fs/promises'
-import { resolve } from 'node:path'
+import { relative, resolve } from 'node:path'
 import { createHash } from 'node:crypto'
 import { richFixture } from '../.build/fixtures.js'
 import { richThemeCss } from '../.build/upstream-theme.js'
@@ -27,7 +27,9 @@ await copyFile(resolve('harmony/AppScope/resources/base/media/app_icon.svg'), re
 const hashes = JSON.parse(await readFile('.build/source-hashes.json', 'utf8'))
 await writeFile(resolve(raw, 'asset-source-manifest.json'), JSON.stringify({ mode: 'fixed-fixture-only',
   typescriptCheck: true, arktsCompile: false, arkwebDeviceValidated: false,
-  contentHash: hash, upstreamHashes: hashes }, null, 2) + '\n')
+  contentHash: hash,
+  upstreamHashes: Object.fromEntries(Object.entries(hashes).map(([path, digest]) => [relative(process.cwd(), path).replaceAll('\\', '/'), digest])),
+}, null, 2) + '\n')
 
 // This page belongs to browser tests. ArkUI only opens rich-preview.html with scripts disabled.
 const page = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><title>DSH 富消息浏览器实验</title><style>body{margin:0;padding:12px;background:#121317;color:#e3e5ea;font:16px system-ui;box-sizing:border-box}iframe{border:1px solid #61687a;border-radius:12px;width:100%;height:560px;box-sizing:border-box}button{min-height:44px;font:inherit;margin-bottom:12px}#status{min-height:28px;overflow-wrap:anywhere}</style></head><body><h1>离线浏览器实验</h1><p>仅合成数据 · 不连接真实桌面或模型 · 不是 ArkWeb 验收</p><button id="reopen">重新打开历史</button><div id="status" aria-live="polite">待提交</div><iframe id="rich" title="固定富表单" sandbox="allow-scripts allow-forms" referrerpolicy="no-referrer"></iframe><script type="module">

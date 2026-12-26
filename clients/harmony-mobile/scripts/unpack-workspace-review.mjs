@@ -21,7 +21,10 @@ export async function unpackWorkspaceReview(name, world, root) {
   await run(tar, ['-xzf', path, '-C', output], { windowsHide: true })
   const stage = join(output, 'package')
   for (const file of entry.inventory) assert.equal(createHash('sha256').update(await readFile(join(stage, file.path))).digest('hex'), file.sha256, file.path)
-  const source = name === 'harmony-mobile' ? join(root, 'node_modules') : name === 'rich-inline' ? join(root, 'packages/experimental/rich-inline/node_modules') : resolve('.build/workspace-devflow-checkout/dsh-devflow/node_modules')
+  const source = (() => {
+    if (name === 'harmony-mobile') return join(root, 'node_modules');
+    return name === 'rich-inline' ? join(root, 'packages/experimental/rich-inline/node_modules') : resolve('.build/workspace-devflow-checkout/dsh-devflow/node_modules');
+  })()
   for (const folder of await readdir(source)) {
     if (folder.startsWith('.')) continue
     const entries = folder.startsWith('@') ? (await readdir(join(source, folder))).map(child => folder + '/' + child) : [folder]

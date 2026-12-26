@@ -9,13 +9,24 @@ import {sdkFailure,NativeAcceptanceFailure,nativeControlStatus} from './native-w
 if(!process.argv.includes('--execute-readiness')){console.log('INACTIVE: verify app PID/private document/foreground controls and live unused service before any forward');process.exit(0)}
 const ninth=process.env.DSH_HARMONY_NATIVE_ACCEPTANCE==='approved-phase28'
 const eighth=process.env.DSH_HARMONY_NATIVE_ACCEPTANCE==='approved-phase26'
-const seventh=process.env.DSH_HARMONY_NATIVE_ACCEPTANCE==='approved-phase24',sixth=process.env.DSH_HARMONY_NATIVE_ACCEPTANCE==='approved-phase22',fifth=process.env.DSH_HARMONY_NATIVE_ACCEPTANCE==='approved-phase20',phase=ninth?'28':eighth?'26':seventh?'24':sixth?'22':fifth?'20':'18'
+const seventh=process.env.DSH_HARMONY_NATIVE_ACCEPTANCE==='approved-phase24',sixth=process.env.DSH_HARMONY_NATIVE_ACCEPTANCE==='approved-phase22',fifth=process.env.DSH_HARMONY_NATIVE_ACCEPTANCE==='approved-phase20',phase=(() => {
+  if (ninth) return '28';
+  if (eighth) return '26';
+  if (seventh) return '24';
+  if (sixth) return '22';
+  return fifth?'20':'18';
+})()
 if(process.env.DSH_HARMONY_NATIVE_ACCEPTANCE!=='approved-phase'+phase)throw Error('New readiness approval required')
 const world=resolve(process.argv[2]??'');if(!world.startsWith('D:\\Temp\\dsh-harmony-phase'+phase+'-native-'))throw Error('Matching owned approved world required')
 const checkpointProof=process.argv.includes('--checkpoint-proof')
 if((ninth||eighth)&&!checkpointProof)throw Error('Checkpoint window requires sealed checkpoint readiness')
 if(checkpointProof&&!seventh&&!eighth&&!ninth)throw Error('Checkpoint proof readiness requires its prepared approved round')
-const json=async path=>JSON.parse(await readFile(path,'utf8')),marker=await json(join(world,'emulator-owner.json')),hap=await json(ninth?'evidence/phase28-hap.json':checkpointProof?'evidence/phase25-hap.json':seventh?'evidence/phase23-hap.json':sixth?'evidence/phase22-hap.json':'evidence/phase17-hap.json')
+const json=async path=>JSON.parse(await readFile(path,'utf8')),marker=await json(join(world,'emulator-owner.json')),hap=await json((() => {
+  if (ninth) return 'evidence/phase28-hap.json';
+  if (checkpointProof) return 'evidence/phase25-hap.json';
+  if (seventh) return 'evidence/phase23-hap.json';
+  return sixth?'evidence/phase22-hap.json':'evidence/phase17-hap.json';
+})())
 if(checkpointProof&&hap.checkpointDiagnostics!==1)throw Error('Sealed checkpoint diagnostics are required')
 if(!marker.verifiedActualProcess||!marker.emulatorStartedByTask||!marker.netreplayInitiallyAbsent||marker.instance!=='DSHOfflineAPI26')throw Error('Prewindow ownership/absence proof required')
 if(createHash('sha256').update(await readFile(hap.path)).digest('hex')!==hap.sha256)throw Error('Sealed HAP differs')

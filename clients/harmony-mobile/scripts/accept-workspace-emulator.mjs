@@ -13,7 +13,10 @@ assert.ok(process.argv.length === 2 || keyboardReview)
 const driverSha256 = createHash('sha256').update(await readFile(new URL(import.meta.url))).digest('hex')
 const active = JSON.parse(await readFile('evidence/workspace-emulator-active.json', 'utf8'))
 assert.equal(active.app, bundle); assert.ok(Date.now() - Date.parse(active.startedAt) < 5 * 60 * 1000, 'A newly prepared Host is required')
-let projectPointer = keyboardReview ? 'evidence/workspace-keyboard-native-review-project.json' : active.scenario === 'creation' ? 'evidence/creation-native-review-project.json' : 'evidence/workspace-native-review-project.json'
+let projectPointer = (() => {
+  if (keyboardReview) return 'evidence/workspace-keyboard-native-review-project.json';
+  return active.scenario === 'creation' ? 'evidence/creation-native-review-project.json' : 'evidence/workspace-native-review-project.json';
+})()
 try { projectPointer = JSON.parse(await readFile(join(active.world, 'native-project.json'), 'utf8')).path }
 catch (error) { if (error.code !== 'ENOENT') throw error }
 assert.ok(['evidence/workspace-keyboard-native-review-project.json', 'evidence/workspace-focus-native-review-project.json', 'evidence/creation-native-review-project.json', 'evidence/workspace-native-review-project.json', 'evidence/workspace-cipher-native-review-project.json', 'evidence/workspace-cipher-diagnostic-boot-native-review-project.json', 'evidence/creation-cipher-native-review-project.json', 'evidence/workspace-cipher-keyboard-native-review-project.json'].includes(projectPointer) || /^evidence\/workspace-cipher-diagnostic-rc2-\d+-native-review-project\.json$/.test(projectPointer) || /^evidence\/creation-cipher-rc2-\d+-native-review-project\.json$/.test(projectPointer))
@@ -694,7 +697,10 @@ async function openPinnedRead(launchRequestedAt) {
   const captureTimeline = project.startupTimelineDiagnostic?.capture === 'uitest-back-id'
   const captureResources = project.startupTimelineDiagnostic?.captureResources === true
   const measureMemory = pinnedLifecycle && !pinnedStartupTimeline
-  const cycles = pinnedStartupTimeline ? 2 : pinnedLifecycle ? 6 : 1
+  const cycles = (() => {
+    if (pinnedStartupTimeline) return 2;
+    return pinnedLifecycle ? 6 : 1;
+  })()
   if (pinnedLifecycle) {
     pinnedColdStart = { pinnedListMs, nativeHistoryMs: Math.round(performance.now() - selectedAt) }
     if (measureMemory) await memory('pinned-native-baseline')
@@ -1372,7 +1378,10 @@ try {
   await click(byId('workspace-fixture-back')); await wait(rows => state('closed') && !rows.some(row => row.type === 'Web'), 'final close')
   if (keyboardReview) await repeatLifecycle()
   }
-  await responses(active.rpcDiagnostics === true || keyboardAttach || brickReview || archiveManagerReview ? 1 : active.scenario === 'creation' && active.creationWork !== true ? 0 : 4)
+  await responses((() => {
+    if (active.rpcDiagnostics === true || keyboardAttach || brickReview || archiveManagerReview) return 1;
+    return active.scenario === 'creation' && active.creationWork !== true ? 0 : 4;
+  })())
   await captureChannelLog()
   if (pinnedNativeSelectionAudit) {
     pinnedNativeSelections = [...channelLines].flatMap(line => {
@@ -1381,7 +1390,17 @@ try {
     })
     assert.deepEqual(pinnedNativeSelections, [1], 'Opening and closing the same pinned Session retains its first native selection')
   }
-  finish = { passed: true, driverSha256, pointerControl, nativeArkWeb: active.scenario !== 'creation' || active.creationWorkspace === true, scope: responseBodyReview ? 'native-workspace-response-bodies' : pagedBriefingReview ? 'native-paged-briefing' : active.creationAckLoss === true ? 'native-creation-ack-loss-recovery' : archiveManagerReview ? 'archive-manager-standard-settings-and-restore' : brickReview ? 'published-Brick-settings-and-theme' : keyboardAttach ? 'native-keyboard-attachment-comparison' : active.rpcDiagnostics === true ? 'native-workspace-rpc-diagnostics' : active.scenario === 'creation' ? 'native-Index-preset-model-effort-creation' : active.scenario === 'devflow' ? 'standard-DevFlow-settings-and-readonly-delegation' : 'rich-input-actions-draft-and-Web-lifecycle', checks, artifacts, models: 0,
+  finish = { passed: true, driverSha256, pointerControl, nativeArkWeb: active.scenario !== 'creation' || active.creationWorkspace === true, scope: (() => {
+    if (responseBodyReview) return 'native-workspace-response-bodies';
+    if (pagedBriefingReview) return 'native-paged-briefing';
+    if (active.creationAckLoss === true) return 'native-creation-ack-loss-recovery';
+    if (archiveManagerReview) return 'archive-manager-standard-settings-and-restore';
+    if (brickReview) return 'published-Brick-settings-and-theme';
+    if (keyboardAttach) return 'native-keyboard-attachment-comparison';
+    if (active.rpcDiagnostics === true) return 'native-workspace-rpc-diagnostics';
+    if (active.scenario === 'creation') return 'native-Index-preset-model-effort-creation';
+    return active.scenario === 'devflow' ? 'standard-DevFlow-settings-and-readonly-delegation' : 'rich-input-actions-draft-and-Web-lifecycle';
+  })(), checks, artifacts, models: 0,
     ...(recoveredCreationId === undefined ? {} : { recoveredCreationId }),
     ...(pinnedLifecycle ? { pinnedLifecycle: { coldStart: pinnedColdStart, cycles: lifecycleSamples, memory: memorySamples } } : {}),
     ...(keyboardAttach ? { keyboardAttachSamples, fullKeyboardAcceptance: false } : {}),

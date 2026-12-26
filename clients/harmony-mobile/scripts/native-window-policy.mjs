@@ -84,7 +84,10 @@ export async function runIsolatedNativeCases(cases,ports){
       ports.budget.requireTime();row.executed=true;row.evidence=await ports.execute(scenario)
       results.push({...row,completedAt:now(),passed:true,status:'passed',error:null,stage:'observation'})
     }catch(error){
-      const code=error instanceof NativeAcceptanceFailure?error.code:error instanceof Error?error.message:'case-outcome-unknown'
+      const code=(() => {
+        if (error instanceof NativeAcceptanceFailure) return error.code;
+        return error instanceof Error?error.message:'case-outcome-unknown';
+      })()
       results.push({...row,completedAt:now(),status:row.executed?'failed':'blocked',error:code,stage:'observation'})
       if(error instanceof NativeAcceptanceFailure&&(error.disposition==='block'||['window-deadline','window-anchor-invalid'].includes(error.code)))blockedBy=code
     }

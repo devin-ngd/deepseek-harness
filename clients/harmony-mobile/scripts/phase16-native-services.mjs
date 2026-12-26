@@ -2,7 +2,15 @@
 import {spawn} from 'node:child_process'
 import {readFile,writeFile,mkdir} from 'node:fs/promises'
 import {resolve,join} from 'node:path'
-const world=resolve(process.argv[2]??''),ninth=process.argv.includes('--phase28'),eighth=process.argv.includes('--phase26'),seventh=process.argv.includes('--phase24'),sixth=process.argv.includes('--phase22'),fifth=process.argv.includes('--phase20'),fourth=process.argv.includes('--phase18'),next=ninth||eighth||seventh||sixth||fifth||fourth||process.argv.includes('--phase17'),phase=ninth?'28':eighth?'26':seventh?'24':sixth?'22':fifth?'20':fourth?'18':next?'17':'16'
+const world=resolve(process.argv[2]??''),ninth=process.argv.includes('--phase28'),eighth=process.argv.includes('--phase26'),seventh=process.argv.includes('--phase24'),sixth=process.argv.includes('--phase22'),fifth=process.argv.includes('--phase20'),fourth=process.argv.includes('--phase18'),next=ninth||eighth||seventh||sixth||fifth||fourth||process.argv.includes('--phase17'),phase=(() => {
+  if (ninth) return '28';
+  if (eighth) return '26';
+  if (seventh) return '24';
+  if (sixth) return '22';
+  if (fifth) return '20';
+  if (fourth) return '18';
+  return next?'17':'16';
+})()
 if(!world.startsWith('D:\\Temp\\dsh-harmony-phase'+phase+'-native-'))throw Error('Explicit owned native world required')
 if(next&&process.env.DSH_HARMONY_NATIVE_ACCEPTANCE!=='approved-phase'+phase)throw Error('A new phase'+phase+' approval is required before launching the native service owner')
 await mkdir(world,{recursive:true})

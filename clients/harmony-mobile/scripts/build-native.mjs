@@ -40,7 +40,31 @@ const candidateMobile = process.argv.includes('--candidate-mobile') || connectio
 const huksSignPurpose = process.argv.includes('--huks-sign-purpose') || candidateMobile
 const firstUseTest = process.argv.includes('--first-use-test') || firstUseWiring || identityPresence || enrollmentDiagnostics || enrollmentParserDiagnostics || nativeUtilBinding || huksSignPurpose
 if ([networkTest, cryptoTest, pairingTest, pairingFlowTest, pairedProductTest, productTest, firstUseTest].filter(Boolean).length > 1) throw new Error('Select one isolated native test variant.')
-const native = projectArgs.length > 0 ? resolve(client, projectArgs[0].slice('--project='.length)) : join(client, controlDiagnosticsCandidate ? '.build/native-control-diagnostics-project' : historyCandidate ? '.build/native-history-candidate-project' : dataChannelOrderCandidate ? ".build/native-data-channel-order-project" : dataChannelCandidate ? ".build/native-data-channel-project" : renewalCandidate ? '.build/native-renewal-candidate-project' : connectionDiagnostics ? '.build/native-connection-diagnostics-project' : candidateMobile ? '.build/native-candidate-mobile-project' : huksSignPurpose ? '.build/native-huks-sign-purpose-project' : nativeUtilBinding ? '.build/native-util-binding-project' : enrollmentParserDiagnostics ? '.build/native-enrollment-parser-project' : enrollmentDiagnostics ? '.build/native-enrollment-diagnostics-project' : identityPresence ? '.build/native-identity-presence-project' : firstUseWiring ? '.build/native-first-use-wiring-project' : firstUseTest ? '.build/native-first-use-project' : productTest ? '.build/native-offline-product-project' : pairedProductTest ? '.build/native-paired-product-project' : pairingFlowTest ? '.build/native-pairing-flow-project' : pairingTest ? '.build/native-pairing-project' : cryptoTest ? '.build/native-crypto-project' : networkTest ? '.build/native-network-project' : 'harmony')
+const native = (() => {
+  if (projectArgs.length > 0) return resolve(client, projectArgs[0].slice('--project='.length));
+  return join(client, (() => {
+  if (controlDiagnosticsCandidate) return '.build/native-control-diagnostics-project';
+  if (historyCandidate) return '.build/native-history-candidate-project';
+  if (dataChannelOrderCandidate) return ".build/native-data-channel-order-project";
+  if (dataChannelCandidate) return ".build/native-data-channel-project";
+  if (renewalCandidate) return '.build/native-renewal-candidate-project';
+  if (connectionDiagnostics) return '.build/native-connection-diagnostics-project';
+  if (candidateMobile) return '.build/native-candidate-mobile-project';
+  if (huksSignPurpose) return '.build/native-huks-sign-purpose-project';
+  if (nativeUtilBinding) return '.build/native-util-binding-project';
+  if (enrollmentParserDiagnostics) return '.build/native-enrollment-parser-project';
+  if (enrollmentDiagnostics) return '.build/native-enrollment-diagnostics-project';
+  if (identityPresence) return '.build/native-identity-presence-project';
+  if (firstUseWiring) return '.build/native-first-use-wiring-project';
+  if (firstUseTest) return '.build/native-first-use-project';
+  if (productTest) return '.build/native-offline-product-project';
+  if (pairedProductTest) return '.build/native-paired-product-project';
+  if (pairingFlowTest) return '.build/native-pairing-flow-project';
+  if (pairingTest) return '.build/native-pairing-project';
+  if (cryptoTest) return '.build/native-crypto-project';
+  return networkTest ? '.build/native-network-project' : 'harmony';
+})());
+})()
 await verifyWireFields(client, native)
 const platform = JSON.parse(await readFile(join(native, 'platform.json'), 'utf8'))
 if (!platform.installedToolchainConfirmed || !isAbsolute(platform.installedIdeDirectory ?? '')) {
@@ -62,7 +86,15 @@ const expectedPermissions = networkTest || firstUseTest || productTest || !crypt
 if (productTest && projectArgs.length > 0 && /"inspectNetwork": true\b/.test(await readFile(join(native, 'entry/src/main/ets/product/ProductConfiguration.ets'), 'utf8'))) {
   expectedPermissions.push({ name: 'ohos.permission.GET_NETWORK_INFO' })
 }
-const expectedBundle = workspaceReview ? 'local.dsh.mobile.workspacecheck' : productTest || firstUseTest ? 'local.dsh.mobile.offlineproduct' : pairedProductTest ? 'local.dsh.mobile.pairedproductcheck' : pairingFlowTest ? 'local.dsh.mobile.pairingflowcheck' : pairingTest ? 'local.dsh.mobile.pairingcheck' : cryptoTest ? 'local.dsh.mobile.cryptocheck' : networkTest ? 'local.dsh.mobile.netreplay' : 'local.dsh.mobile.lab'
+const expectedBundle = (() => {
+  if (workspaceReview) return 'local.dsh.mobile.workspacecheck';
+  if (productTest || firstUseTest) return 'local.dsh.mobile.offlineproduct';
+  if (pairedProductTest) return 'local.dsh.mobile.pairedproductcheck';
+  if (pairingFlowTest) return 'local.dsh.mobile.pairingflowcheck';
+  if (pairingTest) return 'local.dsh.mobile.pairingcheck';
+  if (cryptoTest) return 'local.dsh.mobile.cryptocheck';
+  return networkTest ? 'local.dsh.mobile.netreplay' : 'local.dsh.mobile.lab';
+})()
 const feijianDevice = app.app.bundleName === 'com.devinngd.feijian' && (native === join(client, 'harmony') || /^--project=\.build[\\/]native-controls-device-rc2-\d+$/.test(projectArgs[0] ?? ''))
 if (JSON.stringify(module.module.requestPermissions) !== JSON.stringify(expectedPermissions) || profile.app.signingConfigs.length !== 0
   || (app.app.bundleName !== expectedBundle && !workspaceCacheReview && !feijianDevice)) {
@@ -80,7 +112,27 @@ for (const name of ['hvigor', 'hvigor-ohos-plugin']) {
     if (await realpath(link) !== await realpath(target)) throw new Error('Existing package link points to a different toolchain: ' + name)
   } else await symlink(target, link, process.platform === 'win32' ? 'junction' : 'dir')
 }
-const cache = join(client, controlDiagnosticsCandidate ? '.build/native-control-diagnostics-user' : historyCandidate ? '.build/native-history-candidate-user' : dataChannelOrderCandidate ? ".build/native-data-channel-order-user" : dataChannelCandidate ? ".build/native-data-channel-user" : renewalCandidate ? '.build/native-renewal-candidate-user' : candidateMobile ? '.build/native-candidate-mobile-user' : huksSignPurpose ? '.build/native-huks-sign-purpose-user' : nativeUtilBinding ? '.build/native-util-binding-user' : enrollmentParserDiagnostics ? '.build/native-enrollment-parser-user' : enrollmentDiagnostics ? '.build/native-enrollment-diagnostics-user' : identityPresence ? '.build/native-identity-presence-hvigor-user' : firstUseWiring ? '.build/native-first-use-wiring-hvigor-user' : firstUseTest ? '.build/native-first-use-hvigor-user' : productTest ? '.build/native-offline-product-hvigor-user' : pairedProductTest ? '.build/native-paired-product-hvigor-user' : pairingFlowTest ? '.build/native-pairing-flow-hvigor-user' : pairingTest ? '.build/native-pairing-hvigor-user' : cryptoTest ? '.build/native-crypto-hvigor-user' : networkTest ? '.build/native-network-hvigor-user' : '.build/native-hvigor-user')
+const cache = join(client, (() => {
+  if (controlDiagnosticsCandidate) return '.build/native-control-diagnostics-user';
+  if (historyCandidate) return '.build/native-history-candidate-user';
+  if (dataChannelOrderCandidate) return ".build/native-data-channel-order-user";
+  if (dataChannelCandidate) return ".build/native-data-channel-user";
+  if (renewalCandidate) return '.build/native-renewal-candidate-user';
+  if (candidateMobile) return '.build/native-candidate-mobile-user';
+  if (huksSignPurpose) return '.build/native-huks-sign-purpose-user';
+  if (nativeUtilBinding) return '.build/native-util-binding-user';
+  if (enrollmentParserDiagnostics) return '.build/native-enrollment-parser-user';
+  if (enrollmentDiagnostics) return '.build/native-enrollment-diagnostics-user';
+  if (identityPresence) return '.build/native-identity-presence-hvigor-user';
+  if (firstUseWiring) return '.build/native-first-use-wiring-hvigor-user';
+  if (firstUseTest) return '.build/native-first-use-hvigor-user';
+  if (productTest) return '.build/native-offline-product-hvigor-user';
+  if (pairedProductTest) return '.build/native-paired-product-hvigor-user';
+  if (pairingFlowTest) return '.build/native-pairing-flow-hvigor-user';
+  if (pairingTest) return '.build/native-pairing-hvigor-user';
+  if (cryptoTest) return '.build/native-crypto-hvigor-user';
+  return networkTest ? '.build/native-network-hvigor-user' : '.build/native-hvigor-user';
+})())
 const evidenceDir = join(client, 'evidence/native-build')
 await mkdir(cache, { recursive: true })
 await mkdir(evidenceDir, { recursive: true })
@@ -119,7 +171,10 @@ await writeFile(join(evidenceDir, label + '.log'), log)
 const packagePath = join(native, 'entry/build/default/outputs/default/entry-default-unsigned.hap')
 let nativeJsImportAudit = { passed: false, records: [], failure: 'compile-not-successful' }
 if (code === 0) {
-  try { nativeJsImportAudit = await verifyNativeJsImports(native, firstUseTest || productTest ? ['ProductCore.js', 'PairedCore.js'] : pairedProductTest ? ['PairedCore.js'] : []) }
+  try { nativeJsImportAudit = await verifyNativeJsImports(native, (() => {
+    if (firstUseTest || productTest) return ['ProductCore.js', 'PairedCore.js'];
+    return pairedProductTest ? ['PairedCore.js'] : [];
+  })()) }
   catch (error) { nativeJsImportAudit = { passed: false, records: [], failure: error.message }; console.error('Native JavaScript import audit failed: ' + error.message) }
 }
 let artifact = null

@@ -15,9 +15,19 @@ const seventh=process.env.DSH_HARMONY_NATIVE_ACCEPTANCE==='approved-phase24'
 const sixth=process.env.DSH_HARMONY_NATIVE_ACCEPTANCE==='approved-phase22'
 const checkpointProof=process.argv.includes('--checkpoint-proof')
 if((ninth||eighth)&&!checkpointProof)throw Error('Checkpoint window requires sealed checkpoint proof mode')
-const scenarios=(ninth||eighth)?allScenarios.filter(row=>row.fault==='transport-reset'):seventh&&process.argv.includes('--socket-only')?allScenarios.filter(row=>row.fault==='transport-reset'):(sixth||seventh||eighth||ninth)?allScenarios.filter(row=>['transport-reset','cursor-gap','cursor-conflict'].includes(row.fault)):allScenarios
+const scenarios=(() => {
+  if ((ninth||eighth)) return allScenarios.filter(row=>row.fault==='transport-reset');
+  if (seventh&&process.argv.includes('--socket-only')) return allScenarios.filter(row=>row.fault==='transport-reset');
+  return (sixth||seventh||eighth||ninth)?allScenarios.filter(row=>['transport-reset','cursor-gap','cursor-conflict'].includes(row.fault)):allScenarios;
+})()
 if(!process.argv.includes('--execute')){console.log(JSON.stringify({inactive:true,deviceCommands:0,forwardingCreated:false,plan,faultScenarios:scenarios.map(row=>row.name),expectedMinutes:12,driverMaximumMinutes:20},null,2));process.exit(0)}
-const fifth=process.env.DSH_HARMONY_NATIVE_ACCEPTANCE==='approved-phase20',phase=ninth?'28':eighth?'26':seventh?'24':sixth?'22':fifth?'20':'18'
+const fifth=process.env.DSH_HARMONY_NATIVE_ACCEPTANCE==='approved-phase20',phase=(() => {
+  if (ninth) return '28';
+  if (eighth) return '26';
+  if (seventh) return '24';
+  if (sixth) return '22';
+  return fifth?'20':'18';
+})()
 if(process.env.DSH_HARMONY_NATIVE_ACCEPTANCE!=='approved-phase'+phase)throw Error('New explicit phase18 approval required; or the separately approved fifth phase20 window')
 const world=resolve(process.argv[2]??'')
 if(!world.startsWith('D:\\Temp\\dsh-harmony-phase'+phase+'-native-')||process.platform!=='win32')throw Error('Exact matching owned Windows approved world required')
@@ -106,7 +116,12 @@ try{
   budget=new NativeWindowClock(lease,anchor,{wall:Date.now,monotonic:()=>performance.now()});deadline=budget.deadline
   try{await writeFile(join(world,'driver-anchor.json'),JSON.stringify(anchor,null,2)+'\n',{flag:'wx'})}catch(error){if(error.code!=='EEXIST')throw error}
   if(checkpointProof&&!seventh&&!eighth&&!ninth)throw new NativeAcceptanceFailure('checkpoint-proof-round-not-prepared')
-  hap=await json(resolve(ninth?'evidence/phase28-hap.json':checkpointProof?'evidence/phase25-hap.json':seventh?'evidence/phase23-hap.json':sixth?'evidence/phase22-hap.json':'evidence/phase17-hap.json'))
+  hap=await json(resolve((() => {
+    if (ninth) return 'evidence/phase28-hap.json';
+    if (checkpointProof) return 'evidence/phase25-hap.json';
+    if (seventh) return 'evidence/phase23-hap.json';
+    return sixth?'evidence/phase22-hap.json':'evidence/phase17-hap.json';
+  })()))
   if(checkpointProof&&(hap.checkpointDiagnostics!==1||typeof hap.cancelledTaskText!=='string'||hap.cancelledTaskText.length<1))throw new NativeAcceptanceFailure('checkpoint-proof-hap-not-prepared')
   if(createHash('sha256').update(await readFile(hap.path)).digest('hex')!==hap.sha256||hap.requestPermissions.length!==1||hap.requestPermissions[0].name!=='ohos.permission.INTERNET'||hap.signed||hap.installed)throw new NativeAcceptanceFailure('sealed-hap-differs')
   const ready=await json(join(world,'prewindow-ready.json')),active=await json(join(world,'forward-active.json')),state=await control('status')
@@ -153,7 +168,10 @@ try{
     }else{
       await control('fault:'+scenario.fault)
       await wait(async()=>{const state=await control('status');return state.faults.written.length>count&&state.faults.written.at(-1)===scenario.fault})
-      const code=scenario.fault==='truncated-json'?'truncated-frame':scenario.fault==='invalid-json'?'invalid-frame':scenario.fault
+      const code=(() => {
+        if (scenario.fault==='truncated-json') return 'truncated-frame';
+        return scenario.fault==='invalid-json'?'invalid-frame':scenario.fault;
+      })()
       await logUntil(scenario.fault==='unknown-required'?/, connected,.*readOnly=true, error=none/:new RegExp('disconnected.*readOnly=true, error='+code+'(?:\\r?\\n|$)'),before)
     }
     const controls=await blockedControls();await capture(scenario.fault)

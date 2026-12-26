@@ -22,7 +22,7 @@ await writeFile(checkPath, JSON.stringify({
     typeRoots: [join(root, 'node_modules', '@types')], paths, noUnusedLocals: true, noUnusedParameters: true },
   include: [join(project, 'src', '**', '*.ts'), ...(includeIntegration ? [join(project, 'integration', '**', '*.ts'), join(project, 'integration', '**', '*.mts'), join(project, 'network-tests', '**', '*.ts'), join(project, 'native-network-tests', '**', '*.ts'), join(project, 'desktop-plugin', 'src', '**', '*.ts')] : [])].map(path => path.replaceAll('\\', '/')),
   exclude: [join(project, 'integration', 'phase63-upstream.spec.ts')],
-  references: ['cordis', 'cosmokit', 'schemastery', ...(includeIntegration ? ['loader', 'include', 'group'] : [])].map(name => ({ path: join(root, 'vendor', name) })).concat({ path: join(root, 'packages/typert/registry') }),
+  references: ['vendor/cordis', 'vendor/cosmokit', 'vendor/schemastery', ...(includeIntegration ? ['vendor/loader', 'vendor/include', 'vendor/group'] : [])].map(name => ({ path: join(root, name) })).concat({ path: join(root, 'packages/typert/registry') }),
 }, null, 2) + '\n')
 const raw = ts.readConfigFile(checkPath, ts.sys.readFile)
 if (raw.error) throw new Error(ts.flattenDiagnosticMessageText(raw.error.messageText, '\n'))

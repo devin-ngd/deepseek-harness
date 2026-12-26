@@ -23,7 +23,11 @@ for (const directory of ['tests', 'integration', 'network-tests']) {
   for (const name of (await readdir(directory)).sort()) {
     if (!/(\.test\.mjs|\.spec\.ts)$/.test(name)) continue
     const path = directory + '/' + name, content = await readFile(path, 'utf8')
-    const layer = directory === 'tests' ? 'node' : name.endsWith('.test.mjs') ? 'embedded-child' : directory === 'integration' ? 'source-replay' : 'bff-replay'
+    const layer = (() => {
+      if (directory === 'tests') return 'node';
+      if (name.endsWith('.test.mjs')) return 'embedded-child';
+      return directory === 'integration' ? 'source-replay' : 'bff-replay';
+    })()
     const tests = cases(path, content); if (tests.length === 0) throw new Error('Unclassified test file: ' + path)
     files.push({ path, layer, tests, count: tests.length, sha256: createHash('sha256').update(content).digest('hex') })
   }

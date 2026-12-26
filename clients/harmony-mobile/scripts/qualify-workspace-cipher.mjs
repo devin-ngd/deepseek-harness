@@ -22,7 +22,10 @@ const json = async path => JSON.parse(await readFile(path, 'utf8')), sha = bytes
 const pointer = await json('evidence/workspace-review-bundle.json'), manifest = await json(join(pointer.destination, 'manifest.json'))
 const copied = await json('evidence/workspace-installed-runtime.json')
 assert.equal(sha(await readFile(join(copied.runtime, 'desktop-runtime.json'))), copied.descriptorSha256)
-const buildPath = current ? builds[0].slice('--build='.length) : keyboard ? 'evidence/native-build/2026-11-03T21-18-16-405Z.json' : 'evidence/native-build/2026-11-03T18-52-17-145Z.json'
+const buildPath = (() => {
+  if (current) return builds[0].slice('--build='.length);
+  return keyboard ? 'evidence/native-build/2026-11-03T21-18-16-405Z.json' : 'evidence/native-build/2026-11-03T18-52-17-145Z.json';
+})()
 assert.match(buildPath, /^evidence\/native-build\/[A-Za-z0-9T-]+\.json$/)
 const build = await json(buildPath)
 assert.equal(build.exitCode, 0); assert.equal(build.inputsUnchangedDuringBuild, true); assert.equal(build.signingConfigs.length, 0)
@@ -42,7 +45,10 @@ for (const path of paths) {
   assert.equal(record.dailyProfileUsed, false); assert.equal(record.realModelCalls, 0)
   assert.equal(record.copiedRuntime, copied.runtime); assert.equal(record.descriptorSha256, copied.descriptorSha256)
   assert.equal(record.appStartedThroughDshProfile, true)
-  assert.equal(record.observed.native.realEncryptedCarrier, true); assert.equal(record.observed.native.replayResponses, panelTarget ? 0 : rpcDiagnostics ? 1 : 4)
+  assert.equal(record.observed.native.realEncryptedCarrier, true); assert.equal(record.observed.native.replayResponses, (() => {
+    if (panelTarget) return 0;
+    return rpcDiagnostics ? 1 : 4;
+  })())
   assert.deepEqual(record.observed.native.errors, []); assert.equal(record.observed.realModels, 0)
   assert.equal(native.passed, true); assert.equal(native.models, 0); assert.ok(Object.values(native.checks).every(value => value === true))
   assert.deepEqual(native.checks, record.observed.native.finish.checks)
@@ -147,7 +153,11 @@ for (const path of paths) {
   }
   records.push({ path, world: record.world, scenario: record.scenario, checks: native.checks, cipher: channel, retainedLogFacts })
 }
-const projectPath = panelTarget ? 'evidence/workspace-plugin-cipher-native-review-project.json' : rpcDiagnostics || bootReview ? 'evidence/workspace-cipher-diagnostic-boot-native-review-project.json' : keyboard ? 'evidence/workspace-cipher-keyboard-native-review-project.json' : 'evidence/workspace-cipher-native-review-project.json'
+const projectPath = (() => {
+  if (panelTarget) return 'evidence/workspace-plugin-cipher-native-review-project.json';
+  if (rpcDiagnostics || bootReview) return 'evidence/workspace-cipher-diagnostic-boot-native-review-project.json';
+  return keyboard ? 'evidence/workspace-cipher-keyboard-native-review-project.json' : 'evidence/workspace-cipher-native-review-project.json';
+})()
 const project = await json(projectPath)
 const panelCandidate = panelTarget && project.productCoreReceipt !== undefined
 const exactBootReview = bootReview && project.exactProductCore === true
@@ -180,8 +190,21 @@ if (panelCandidate) {
 const disk = records.some(record => record.cipher.persistedCatalogRows !== undefined)
 const delayed = records.some(record => record.cipher.dataDelivery?.oneWayMs > 0)
 const field = records.some(record => record.cipher.desktopRelayCaps !== undefined)
-const currentEvidence = panelCandidate ? 'workspace-native-plugin-follow' : panelTarget ? 'workspace-native-plugin-cipher' : rpcDiagnostics ? 'workspace-native-rpc-diagnostics' : exactBootReview ? 'workspace-native-boot-current' : bootReview ? 'workspace-native-boot-review' : 'workspace-native-admission' + (disk ? '-disk' : '') + (field ? '-field' : delayed ? '-latency' : '')
-const destination = await mkdtemp(current ? resolve('evidence/' + currentEvidence + '-') : join(pointer.destination, keyboard ? 'cipher-keyboard-' : 'native-cipher-')), files = []
+const currentEvidence = (() => {
+  if (panelCandidate) return 'workspace-native-plugin-follow';
+  if (panelTarget) return 'workspace-native-plugin-cipher';
+  if (rpcDiagnostics) return 'workspace-native-rpc-diagnostics';
+  if (exactBootReview) return 'workspace-native-boot-current';
+  if (bootReview) return 'workspace-native-boot-review';
+  return 'workspace-native-admission' + (disk ? '-disk' : '') + ((() => {
+  if (field) return '-field';
+  return delayed ? '-latency' : '';
+})());
+})()
+const destination = await mkdtemp((() => {
+  if (current) return resolve('evidence/' + currentEvidence + '-');
+  return join(pointer.destination, keyboard ? 'cipher-keyboard-' : 'native-cipher-');
+})()), files = []
 const save = async (source, file) => {
   const bytes = await readFile(source), path = join(destination, file)
   await mkdir(dirname(path), { recursive: true }); await writeFile(path, bytes, { flag: 'wx' })
@@ -249,8 +272,17 @@ for (const source of ['src/native-protocol-shims.mjs', 'scripts/build-product-co
 for (const source of sources) await save(source, 'sources/' + source)
 const validation = { passed: true, scenarios: records, buildSha256: sha(await readFile(buildPath)), hapSha256: build.artifact.sha256,
   ...(current ? { currentProjection: true, installedArtifactVerified: true } : { sourceFix: 'SDK URL parser instead of an absent native browser global' }), keyboard, fullGoalComplete: false, files,
-  limits: ['public fixed synthetic identity', 'software signing key; HUKS untested', 'opaque encrypted frames over HTTP loopback; WSS/TLS untested', 'independent emulator app and copied installed profile', panelTarget ? 'zero replay responses and zero real models' : rpcDiagnostics ? 'one replay response, two injected appearance failures, zero real models' : 'four replay responses per case; zero real models', 'early handshake hilog may rotate; retainedLogFacts records only observed lines; complete-flow evidence uses the exact native HAP and acknowledged encrypted requests', ...(disk ? ['cold Session count uses header-only synthetic files; no representative history byte size'] : current ? ['loopback preflight covers unauthenticated rejection; no separate plaintext bypass or wrong-token exchange receipt for this run'] : []), ...(delayed ? ['680 ms is imposed once per direction on encrypted data frames; control traffic and link bandwidth are unshaped'] : []), keyboard ? 'Chinese BMP input and native Backspace; supplementary Unicode, physical phone and daily activation untested; application-only PSS is not a process-tree memory qualification' : 'no physical phone, daily activation, keyboard or performance qualification'] }
+  limits: ['public fixed synthetic identity', 'software signing key; HUKS untested', 'opaque encrypted frames over HTTP loopback; WSS/TLS untested', 'independent emulator app and copied installed profile', (() => {
+    if (panelTarget) return 'zero replay responses and zero real models';
+    return rpcDiagnostics ? 'one replay response, two injected appearance failures, zero real models' : 'four replay responses per case; zero real models';
+  })(), 'early handshake hilog may rotate; retainedLogFacts records only observed lines; complete-flow evidence uses the exact native HAP and acknowledged encrypted requests', ...((() => {
+    if (disk) return ['cold Session count uses header-only synthetic files; no representative history byte size'];
+    return current ? ['loopback preflight covers unauthenticated rejection; no separate plaintext bypass or wrong-token exchange receipt for this run'] : [];
+  })()), ...(delayed ? ['680 ms is imposed once per direction on encrypted data frames; control traffic and link bandwidth are unshaped'] : []), keyboard ? 'Chinese BMP input and native Backspace; supplementary Unicode, physical phone and daily activation untested; application-only PSS is not a process-tree memory qualification' : 'no physical phone, daily activation, keyboard or performance qualification'] }
 await writeFile(join(destination, 'validation.json'), JSON.stringify(validation, null, 2) + '\n', { flag: 'wx' })
 const bytes = await readFile(join(destination, 'validation.json'))
-await writeFile(current ? 'evidence/' + currentEvidence + '-validation.json' : keyboard ? 'evidence/workspace-cipher-keyboard-validation.json' : 'evidence/workspace-cipher-validation.json', JSON.stringify({ path: join(destination, 'validation.json'), sha256: sha(bytes), scenarios: records.map(record => record.scenario) }, null, 2) + '\n')
+await writeFile((() => {
+  if (current) return 'evidence/' + currentEvidence + '-validation.json';
+  return keyboard ? 'evidence/workspace-cipher-keyboard-validation.json' : 'evidence/workspace-cipher-validation.json';
+})(), JSON.stringify({ path: join(destination, 'validation.json'), sha256: sha(bytes), scenarios: records.map(record => record.scenario) }, null, 2) + '\n')
 console.log(JSON.stringify({ passed: true, destination, scenarios: records.map(record => record.scenario), files: files.length }))

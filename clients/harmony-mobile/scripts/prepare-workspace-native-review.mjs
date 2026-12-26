@@ -30,8 +30,24 @@ if (candidate !== undefined) {
   for (const [file, expected] of Object.entries(candidate.sourceHashes)) assert.equal(sha(await readFile(file)), expected, file)
 }
 const source = candidate?.cwd ?? resolve('harmony')
-const target = resolve(candidateLabel ? '.build/native-controls-cipher-diagnostic-' + candidateLabel + '-review' : diagnostic ? '.build/native-controls-cipher-diagnostic-boot-review' : resources ? '.build/native-controls-resource-review' : cipherKeyboard ? '.build/native-controls-cipher-keyboard-review' : cipher ? '.build/native-controls-cipher-review' : focus ? '.build/native-controls-keyboard-focus-review' : keyboard ? '.build/native-controls-keyboard-review' : '.build/native-controls-workspace-review')
-const configurationPath = candidateLabel ? '.build/workspace-cipher-diagnostic-' + candidateLabel + '-native-review-configuration.json' : diagnostic ? '.build/workspace-cipher-diagnostic-boot-native-review-configuration.json' : resources ? '.build/workspace-resource-native-review-configuration.json' : cipherKeyboard ? '.build/workspace-cipher-keyboard-native-review-configuration.json' : cipher ? '.build/workspace-cipher-native-review-configuration.json' : focus ? '.build/workspace-focus-native-review-configuration.json' : keyboard ? '.build/workspace-keyboard-native-review-configuration.json' : '.build/workspace-native-review-configuration.json'
+const target = resolve((() => {
+  if (candidateLabel) return '.build/native-controls-cipher-diagnostic-' + candidateLabel + '-review';
+  if (diagnostic) return '.build/native-controls-cipher-diagnostic-boot-review';
+  if (resources) return '.build/native-controls-resource-review';
+  if (cipherKeyboard) return '.build/native-controls-cipher-keyboard-review';
+  if (cipher) return '.build/native-controls-cipher-review';
+  if (focus) return '.build/native-controls-keyboard-focus-review';
+  return keyboard ? '.build/native-controls-keyboard-review' : '.build/native-controls-workspace-review';
+})())
+const configurationPath = (() => {
+  if (candidateLabel) return '.build/workspace-cipher-diagnostic-' + candidateLabel + '-native-review-configuration.json';
+  if (diagnostic) return '.build/workspace-cipher-diagnostic-boot-native-review-configuration.json';
+  if (resources) return '.build/workspace-resource-native-review-configuration.json';
+  if (cipherKeyboard) return '.build/workspace-cipher-keyboard-native-review-configuration.json';
+  if (cipher) return '.build/workspace-cipher-native-review-configuration.json';
+  if (focus) return '.build/workspace-focus-native-review-configuration.json';
+  return keyboard ? '.build/workspace-keyboard-native-review-configuration.json' : '.build/workspace-native-review-configuration.json';
+})()
 let configuration
 try { configuration = await readFile(configurationPath, 'utf8') }
 catch (error) { if (error.code !== 'ENOENT') throw error }
@@ -61,7 +77,10 @@ if (cipher && !exactProductCore) {
   assert.equal(core.split(catalog).length, 2)
   await writeFile(corePath, core.replace(catalog, 'catalog: async () => { try { return deviceSessionDirectory(await calls.call({ method: "metadata", argument: null }), registration.desktopId) } catch (error) { console.error("WORKSPACE_CIPHER_CATALOG_FAILURE " + error.message); throw error } },'))
 }
-for (const name of [resources ? 'WorkspaceResourceProduct' : cipher ? 'WorkspaceCipherProduct' : 'WorkspaceFixtureProduct', 'WorkspaceReview']) {
+for (const name of [(() => {
+  if (resources) return 'WorkspaceResourceProduct';
+  return cipher ? 'WorkspaceCipherProduct' : 'WorkspaceFixtureProduct';
+})(), 'WorkspaceReview']) {
   let original = await readFile('integration/native/' + name + '.ets', 'utf8')
   if (resources && name === 'WorkspaceReview') {
     original = original.replaceAll('WorkspaceFixtureProduct', 'WorkspaceResourceProduct')
@@ -111,4 +130,12 @@ const report = { target, bundleName: app.app.bundleName, fixtureConfiguration: j
   productBuildPath, productHapSha256: candidate?.artifact.sha256, workspaceMaxChunkBytes: product.core.workspace.maxChunkBytes,
   productConfigSha256: createHash('sha256').update(await readFile('product.config.json')).digest('hex'),
   keyboardDiagnostics: keyboard, focusDiagnostics: focus, nativeCipher: cipher, resourceDiagnostics: resources, rpcDiagnostics: diagnostic, exactProductCore, installed: false }
-await writeFile(candidateLabel ? 'evidence/workspace-cipher-diagnostic-' + candidateLabel + '-native-review-project.json' : diagnostic ? 'evidence/workspace-cipher-diagnostic-boot-native-review-project.json' : resources ? 'evidence/workspace-resource-native-review-project.json' : cipherKeyboard ? 'evidence/workspace-cipher-keyboard-native-review-project.json' : cipher ? 'evidence/workspace-cipher-native-review-project.json' : focus ? 'evidence/workspace-focus-native-review-project.json' : keyboard ? 'evidence/workspace-keyboard-native-review-project.json' : 'evidence/workspace-native-review-project.json', JSON.stringify(report, null, 2) + '\n'); console.log(JSON.stringify(report))
+await writeFile((() => {
+  if (candidateLabel) return 'evidence/workspace-cipher-diagnostic-' + candidateLabel + '-native-review-project.json';
+  if (diagnostic) return 'evidence/workspace-cipher-diagnostic-boot-native-review-project.json';
+  if (resources) return 'evidence/workspace-resource-native-review-project.json';
+  if (cipherKeyboard) return 'evidence/workspace-cipher-keyboard-native-review-project.json';
+  if (cipher) return 'evidence/workspace-cipher-native-review-project.json';
+  if (focus) return 'evidence/workspace-focus-native-review-project.json';
+  return keyboard ? 'evidence/workspace-keyboard-native-review-project.json' : 'evidence/workspace-native-review-project.json';
+})(), JSON.stringify(report, null, 2) + '\n'); console.log(JSON.stringify(report))

@@ -1,3 +1,4 @@
+import { finalizeBundle } from './finalize-bundle.mjs'
 import { projectionTsconfig } from './projection-source.mjs'
 /** Generate native presentation from one semantic model; bundle trusted TS runtime without credential configuration. */
 import { readFile, writeFile } from 'node:fs/promises'
@@ -44,6 +45,7 @@ for (const [name, value] of Object.entries({ load_older: '读取更早消息', o
 await writeFile(resource, JSON.stringify(labels, null, 2) + '\n')
 await esbuild.build({ entryPoints: [resolve('src/rich-renderer.ts')], outfile: resolve('.build/mobile-renderer.bundle.js'), absWorkingDir: root, tsconfig: await projectionTsconfig(resolve('.'), root), bundle: true, format: 'esm', platform: 'browser', target: 'es2022' })
 await esbuild.build({ entryPoints: [resolve('src/native-runtime.ts')], outfile: resolve('harmony/entry/src/main/resources/rawfile/trusted-phone-core.js'), absWorkingDir: root, tsconfig: await projectionTsconfig(resolve('.'), root), bundle: true, format: 'esm', platform: 'browser', target: 'es2022' })
+await finalizeBundle('harmony/entry/src/main/resources/rawfile/trusted-phone-core.js')
 const nativeResources = spawnSync(process.execPath, ['scripts/native-runtime-assets.mjs'], { stdio: 'inherit', windowsHide: true })
 if (nativeResources.status !== 0) throw new Error('Offline native asset generation failed')
 console.log('PASS: shared fixtures, disabled production ESM and explicit offline ESM generated; generation does not qualify ArkTS/ArkWeb')

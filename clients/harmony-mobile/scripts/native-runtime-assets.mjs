@@ -1,3 +1,4 @@
+import { finalizeBundle } from './finalize-bundle.mjs'
 import { projectionTsconfig } from './projection-source.mjs'
 /** Bundle only the explicit offline ESM face and generate a closed native resource index; installs nothing. */
 import assert from 'node:assert/strict'
@@ -13,6 +14,7 @@ assert.equal(policy.schema, 'dsh-native-offline-policy/1'); assert.equal(policy.
 assert.equal(policy.nativeHttpIo.enabled, false); assert.equal(policy.nativeHttpIo.baseUrl, ''); assert.ok(policy.nativeHttpIo.timeoutMs < policy.host.port.timeoutMs)
 const raw = 'harmony/entry/src/main/resources/rawfile/', generated = 'harmony/entry/src/main/ets/generated/'
 const built = await esbuild.build({ entryPoints: [resolve('src/native-offline-entry.ts')], outfile: resolve(raw, 'native-offline-core.js'), bundle: true, format: 'esm', platform: 'browser', target: 'es2022', tsconfig: await projectionTsconfig(resolve('.'), root), absWorkingDir: root, metafile: true })
+await finalizeBundle(raw + 'native-offline-core.js')
 assert.ok(Object.keys(built.metafile.inputs).every(path => !/network-phone|node:|llm-provider|credentials|native-identity/.test(path)))
 await writeFile(raw + 'native-policy.json', JSON.stringify(policy, null, 2) + '\n')
 const placeholder = '<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; base-uri \'none\'"><title>DSH offline runtime</title>\n'

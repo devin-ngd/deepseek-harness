@@ -22,7 +22,11 @@ if (process.argv[2] === 'prepare') {
   const evidence = (await readdir('evidence')).filter(name => name.startsWith('phase39-') && !name.includes('final-seal')).map(name => 'evidence/' + name), stage = resolve('.build/phase39-delta'), files = []
   const put = async (file, bytes) => { const target = resolve(stage, file); assert.ok(target.startsWith(stage + '\\')); await mkdir(dirname(target), { recursive: true }); await writeFile(target, bytes); files.push({ file, bytes: bytes.length, sha256: hash(bytes) }) }
   for (const file of [...changed, ...added, ...evidence]) { const bytes = await readFile(file), text = bytes.toString('utf8'); if (!file.endsWith('.log') && /\.(md|ts|mjs|json|ps1|proposal)$/.test(file)) { assert.ok(text.endsWith('\n') && !text.endsWith('\n\n'), file); assert.ok(!/[^\S\r\n]+\r?$/m.test(text), file) }; await put(file, bytes) }
-  for (const file of changed) { const before = file === 'docs/acceptance.md' ? 'acceptance.md' : file === 'docs/tasks.md' ? 'tasks.md' : file === 'standalone-relay/relay.nginx.conf.proposal' ? 'relay.nginx.conf.proposal' : file; await put('rollback/' + file, await readFile('.build/phase39-before/' + before)) }
+  for (const file of changed) { const before = (() => {
+    if (file === 'docs/acceptance.md') return 'acceptance.md';
+    if (file === 'docs/tasks.md') return 'tasks.md';
+    return file === 'standalone-relay/relay.nginx.conf.proposal' ? 'relay.nginx.conf.proposal' : file;
+  })(); await put('rollback/' + file, await readFile('.build/phase39-before/' + before)) }
   await save('.build/phase39-source-files.json', files); await save('.build/phase39-source-changes.json', { changed, added, predecessor: 'phase38', restore: 'restore rollback preimages and remove listed added files only; preserve prior archives and unrelated client files', writesConfinedToClientAndTemp: true })
   for (const file of ['docs/phase39-room-control.md', 'standalone-relay/README.md']) { const text = await readFile(file, 'utf8'); for (const match of text.matchAll(/\]\(([^)]+)\)/g)) { const target = match[1].split('#')[0]; if (target && !target.includes('://') && !target.endsWith('phase39-final-seal.json')) await access(resolve(dirname(file), target)) } }
   console.log('PASS: checks, local doc links, predecessor hashes, source/rollback and exact release entries prepared')

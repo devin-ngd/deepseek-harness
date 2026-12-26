@@ -45,7 +45,18 @@ const cache = process.argv.length === 3 && process.argv[2] === '--cache'
 const measurement = cache || process.argv.length === 3 && ['--measure', '--slow'].includes(process.argv[2])
 const devflow = accessDevflow || candidate || process.argv.length === 3 && process.argv[2] === '--devflow'
 if (process.argv.length !== 2 && !creation && !wire && !access && !deviceCommand && !devflow && !richSource && !rich && !graph && !panel && !panelList && !measurement) throw new Error('Select a declared workspace verification mode')
-const spec = deviceCommandUi ? 'workspace-device-command-ui.spec.ts' : commandClaim ? 'workspace-command-claim.spec.ts' : deviceCommand ? 'device-workspace-command.spec.ts' : creationEmulator ? 'session-creation-emulator.spec.ts' : emulator ? 'workspace-emulator.spec.ts' : creation ? 'session-creation.spec.ts' : wire ? 'workspace-wire.spec.ts' : access ? 'workspace-access.spec.ts' : richSource ? 'workspace-rich-seam.spec.ts' : rich ? 'workspace-rich.spec.ts' : 'workspace.spec.ts'
+const spec = (() => {
+  if (deviceCommandUi) return 'workspace-device-command-ui.spec.ts';
+  if (commandClaim) return 'workspace-command-claim.spec.ts';
+  if (deviceCommand) return 'device-workspace-command.spec.ts';
+  if (creationEmulator) return 'session-creation-emulator.spec.ts';
+  if (emulator) return 'workspace-emulator.spec.ts';
+  if (creation) return 'session-creation.spec.ts';
+  if (wire) return 'workspace-wire.spec.ts';
+  if (access) return 'workspace-access.spec.ts';
+  if (richSource) return 'workspace-rich-seam.spec.ts';
+  return rich ? 'workspace-rich.spec.ts' : 'workspace.spec.ts';
+})()
 const root = JSON.parse(await readFile('source.json', 'utf8')).dshRoot
 await mkdir('.build', { recursive: true })
 const world = await mkdtemp(resolve('.build/workspace-'))
@@ -53,7 +64,12 @@ const tmp = join(world, 'tmp')
 await mkdir(tmp)
 await writeFile(join(world, 'workspace.overlay.yml'), (graph ? '[]\n' : '- id: client-hmr\n  disabled: true\n') + (devflow || emulatorFlow ? '- id: dsh-devflow\n  config:\n    presetIds: [standard, devin]\n    includeUnpresetSessions: true\n' : ''))
 const require = createRequire(join(root, 'package.json'))
-const archivePackage = richReview || devflowReview || accessDevflow ? await unpackWorkspaceReview(richReview ? 'rich-inline' : 'devflow', world, root) : undefined
+let archivePackage;
+if (richReview || devflowReview || accessDevflow) {
+  archivePackage = await unpackWorkspaceReview(richReview ? 'rich-inline' : 'devflow', world, root);
+} else {
+  archivePackage = undefined;
+}
 let archiveManager
 let compactSettings
 let initialSelectionCandidate
@@ -140,7 +156,12 @@ if (commandClaim) packageFiles.push(resolve('integration/workspace-command-claim
 if (deviceCommandUi) packageFiles.push(resolve('integration/workspace-device-command-ui.spec.ts'))
 const deviceBuildReport = process.env.DSH_HARMONY_DEVICE_BUILD_REPORT ?? 'evidence/workspace-desktop-build.json'
 if (deviceBuildReport !== 'evidence/workspace-desktop-build.json' && !/^evidence\/workspace-desktop-[\w-]+\.json$/.test(deviceBuildReport)) throw new Error('Select an isolated workspace desktop build report')
-const deviceBuild = deviceCommandPrevious ? await unpackWorkspaceReview('harmony-mobile', world, root) : deviceCommandBuilt ? JSON.parse(await readFile(deviceBuildReport, 'utf8')) : undefined
+let deviceBuild;
+if (deviceCommandPrevious) {
+  deviceBuild = await unpackWorkspaceReview('harmony-mobile', world, root);
+} else {
+  deviceBuild = deviceCommandBuilt ? JSON.parse(await readFile(deviceBuildReport, 'utf8')) : undefined;
+}
 if (deviceBuild) packageFiles.push(join(deviceBuild.stage, 'lib/device.js'), join(deviceBuild.stage, 'package.json'))
 let deviceProjection
 if (process.env.DSH_HARMONY_DEVICE_TEST_PROJECTION !== undefined) {
@@ -156,7 +177,10 @@ if (creationEmulator) for (const file of ['harmony/entry/src/main/ets/pages/Inde
 if (emulatorPluginTarget) for (const file of ['harmony/entry/src/main/ets/pages/Index.ets', 'harmony/entry/src/main/resources/base/element/string.json',
   'integration/workspace-emulator.spec.ts', 'integration/workspace-emulator-fixture.ts', 'integration/native/PluginTargetHostProduct.ets',
   'integration/native/WorkspaceFixtureProduct.ets', 'scripts/accept-workspace-plugin-target.py', 'scripts/prepare-creation-native-review.mjs']) packageFiles.push(resolve(file))
-const devflowPackage = devflowReview || accessDevflow ? archivePackage.stage : candidate ? resolve('.build/workspace-devflow-checkout/dsh-devflow') : resolve(root, '../dsh_plugins/dsh-devflow')
+const devflowPackage = (() => {
+  if (devflowReview || accessDevflow) return archivePackage.stage;
+  return candidate ? resolve('.build/workspace-devflow-checkout/dsh-devflow') : resolve(root, '../dsh_plugins/dsh-devflow');
+})()
 if (devflow) for (const file of ['package.json', 'cordis.patch.yml', 'lib/index.js', 'lib/client.js']) packageFiles.push(join(devflowPackage, file))
 if (accessDevflow) packageFiles.push(resolve('harmony/entry/src/main/resources/rawfile/workspace-document.js'))
 if (emulatorDevflow) for (const file of ['package.json', 'cordis.patch.yml', 'lib/index.js', 'lib/client.js']) packageFiles.push(join(emulatorDevflow.stage, file))
@@ -240,13 +264,39 @@ if (passed && access) {
 }
 const evidence = { ...result, passed, tests: { passed: tests.numPassedTests, failed: tests.numFailedTests }, archiveManager, compactSettings,
   world, report, packageUnchanged: unchanged, packageSha256: before, navigation, archivePackage, emulatorDevflow, deviceBuild, observed,
-  unsupported: creationEmulator ? ['real encrypted carrier', 'physical phone', 'installed daily profile', 'real models'] : creation ? ['installed desktop', 'native phone execution', 'real models']
-    : emulator ? ['physical phone', 'encrypted relay', 'native IME occlusion', 'performance and memory', 'owner-only interactions and Fetch routes']
-    : access ? ['ArkWeb', 'physical phone', 'public relay', 'hot module replacement', 'owner-only interactions and Fetch routes']
-      : deviceCommand && !commandClaim && !deviceCommandUi ? ['ArkWeb', 'physical phone', 'public relay and TLS', 'native app automatic reconnect', 'installed daily profile', 'real models']
-        : ['ArkWeb', 'physical phone', 'encrypted relay', ...(graph ? [] : ['hot module replacement']), 'owner-only interactions and Fetch routes'] }
+  unsupported: (() => {
+    if (creationEmulator) return ['real encrypted carrier', 'physical phone', 'installed daily profile', 'real models'];
+    if (creation) return ['installed desktop', 'native phone execution', 'real models'];
+    if (emulator) {
+      return ['physical phone', 'encrypted relay', 'native IME occlusion', 'performance and memory', 'owner-only interactions and Fetch routes'];
+    }
+    if (access) {
+      return ['ArkWeb', 'physical phone', 'public relay', 'hot module replacement', 'owner-only interactions and Fetch routes'];
+    }
+    if (deviceCommand && !commandClaim && !deviceCommandUi) {
+      return ['ArkWeb', 'physical phone', 'public relay and TLS', 'native app automatic reconnect', 'installed daily profile', 'real models'];
+    }
+    return ['ArkWeb', 'physical phone', 'encrypted relay', ...(graph ? [] : ['hot module replacement']), 'owner-only interactions and Fetch routes'];
+  })() }
 await mkdir('evidence', { recursive: true })
-const evidenceFile = 'evidence/' + (deviceCommandUi ? 'workspace-device-command-ui-' : commandClaim ? 'workspace-command-claim-' : deviceCommand ? 'workspace-device-command-' : emulator ? 'workspace-emulator-' : creation ? 'session-creation-' : wire ? 'workspace-wire-' : accessArchiveManager ? 'workspace-access-archive-manager-' : accessDevflow ? 'workspace-access-devflow-' : access ? 'workspace-access-' : richSource ? 'workspace-rich-seam-' : rich ? 'workspace-rich-' : graph ? 'workspace-graph-' : panel || panelList ? 'workspace-panel-' : workflowRun ? 'workspace-devflow-run-' : candidate ? 'workspace-devflow-candidate-' : devflow ? 'workspace-devflow-' : 'workspace-prototype-') + Date.now() + '.json'
+const evidenceFile = 'evidence/' + ((() => {
+  if (deviceCommandUi) return 'workspace-device-command-ui-';
+  if (commandClaim) return 'workspace-command-claim-';
+  if (deviceCommand) return 'workspace-device-command-';
+  if (emulator) return 'workspace-emulator-';
+  if (creation) return 'session-creation-';
+  if (wire) return 'workspace-wire-';
+  if (accessArchiveManager) return 'workspace-access-archive-manager-';
+  if (accessDevflow) return 'workspace-access-devflow-';
+  if (access) return 'workspace-access-';
+  if (richSource) return 'workspace-rich-seam-';
+  if (rich) return 'workspace-rich-';
+  if (graph) return 'workspace-graph-';
+  if (panel || panelList) return 'workspace-panel-';
+  if (workflowRun) return 'workspace-devflow-run-';
+  if (candidate) return 'workspace-devflow-candidate-';
+  return devflow ? 'workspace-devflow-' : 'workspace-prototype-';
+})()) + Date.now() + '.json'
 await writeFile(evidenceFile, JSON.stringify(evidence, null, 2) + '\n', { flag: 'wx' })
 console.log(JSON.stringify({ ...result, passed, world, report, evidence: evidenceFile }))
 if (!passed) console.error(log.slice(-14000))

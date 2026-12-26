@@ -6,7 +6,10 @@ import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { controlsTestResult } from './controls-test-result.mjs'
 const client = resolve('.'), root = JSON.parse(await readFile('source.json', 'utf8')).dshRoot
-const args = process.argv.slice(2), evidence = args.length === 0 ? 'evidence/rc2-controls-tests.json' : args.length === 2 && args[0] === '--report' ? args[1] : ''
+const args = process.argv.slice(2), evidence = (() => {
+  if (args.length === 0) return 'evidence/rc2-controls-tests.json';
+  return args.length === 2 && args[0] === '--report' ? args[1] : '';
+})()
 if (!/^evidence\/[a-z0-9-]+\.json$/.test(evidence)) throw new Error('Select one local evidence report')
 await mkdir(join(client, '.build'), { recursive: true })
 const world = await mkdtemp(join(client, '.build/rc2-controls-')), output = join(world, 'report.json')

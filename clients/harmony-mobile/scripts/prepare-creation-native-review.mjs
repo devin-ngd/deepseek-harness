@@ -15,11 +15,21 @@ assert.ok(process.argv.length === 2 || cipher || pluginTarget)
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 const startupVersion = startupRecovery ? productCoreOption.match(/rc2\.(\d+)\.json$/)[1] : undefined
 const nativeBuild = exactCreation && productBuildOption !== undefined ? JSON.parse(await readFile(productBuildOption, 'utf8')) : undefined
-const creationLabel = !exactCreation ? undefined : nativeBuild === undefined ? 'rc2-' + productCoreOption.match(/rc2\.(\d+)\.json$/)[1]
-  : /[/\\]native-controls-device-(rc2-\d+)$/.exec(nativeBuild.cwd)?.[1]
+const creationLabel = (() => {
+  if (!exactCreation) return undefined;
+  return nativeBuild === undefined ? 'rc2-' + productCoreOption.match(/rc2\.(\d+)\.json$/)[1]
+  : /[/\\]native-controls-device-(rc2-\d+)$/.exec(nativeBuild.cwd)?.[1];
+})()
 assert.ok(!exactCreation || creationLabel !== undefined)
 const source = resolve(creationLabel ? '.build/native-controls-device-' + creationLabel : 'harmony')
-const target = resolve(creationLabel ? '.build/native-controls-creation-cipher-' + creationLabel + '-review' : startupRecovery ? '.build/native-controls-workspace-startup-rc2-' + startupVersion : pluginCipher ? '.build/native-controls-plugin-cipher-review' : pluginHost ? '.build/native-controls-plugin-host-review' : pluginTarget ? '.build/native-controls-plugin-review' : cipher ? '.build/native-controls-creation-cipher-review' : '.build/native-controls-creation-review')
+const target = resolve((() => {
+  if (creationLabel) return '.build/native-controls-creation-cipher-' + creationLabel + '-review';
+  if (startupRecovery) return '.build/native-controls-workspace-startup-rc2-' + startupVersion;
+  if (pluginCipher) return '.build/native-controls-plugin-cipher-review';
+  if (pluginHost) return '.build/native-controls-plugin-host-review';
+  if (pluginTarget) return '.build/native-controls-plugin-review';
+  return cipher ? '.build/native-controls-creation-cipher-review' : '.build/native-controls-creation-review';
+})())
 let workspaceMaxChunkBytes, productCore
 if (nativeBuild !== undefined) {
   assert.ok(nativeBuild.exitCode === 0 && nativeBuild.sourceArkTsCompiled && nativeBuild.inputsUnchangedDuringBuild)
@@ -86,8 +96,15 @@ const appPath = join(target, 'AppScope/app.json5'), app = JSON.parse(await readF
 app.app.bundleName = 'local.dsh.mobile.workspacecheck'; await writeFile(appPath, JSON.stringify(app, null, 2) + '\n')
 const ets = join(target, 'entry/src/main/ets'), fixture = join(ets, 'fixture'); await mkdir(fixture, { recursive: true })
 if (productCore !== undefined) await writeFile(join(ets, 'product/ProductCore.js'), productCore)
-const provider = cipher ? 'CreationCipherProduct' : pluginHost ? 'PluginTargetHostProduct' : pluginTarget ? 'PluginTargetFixtureProduct' : 'CreationFixtureProduct'
-for (const name of cipher ? ['WorkspaceCipherProduct', provider] : pluginHost || !pluginTarget ? ['WorkspaceFixtureProduct', provider] : [provider]) await writeFile(join(fixture, name + '.ets'), (await readFile('integration/native/' + name + '.ets', 'utf8')).replaceAll('../../harmony/entry/src/main/ets/', '../'))
+const provider = (() => {
+  if (cipher) return 'CreationCipherProduct';
+  if (pluginHost) return 'PluginTargetHostProduct';
+  return pluginTarget ? 'PluginTargetFixtureProduct' : 'CreationFixtureProduct';
+})()
+for (const name of (() => {
+  if (cipher) return ['WorkspaceCipherProduct', provider];
+  return pluginHost || !pluginTarget ? ['WorkspaceFixtureProduct', provider] : [provider];
+})()) await writeFile(join(fixture, name + '.ets'), (await readFile('integration/native/' + name + '.ets', 'utf8')).replaceAll('../../harmony/entry/src/main/ets/', '../'))
 const indexPath = join(ets, 'pages/Index.ets'), original = await readFile(indexPath, 'utf8')
 const declaration = 'private product: NativeProductOwner = new NativeProductOwner(productConfiguration)'
 assert.equal(original.split(declaration).length, 2)
@@ -104,7 +121,13 @@ if (startupRecovery) {
   }
 }
 await writeFile(indexPath, `import { ${provider} } from '../fixture/${provider}'\n` + original.replace(declaration, `private product: NativeProductOwner = new ${provider}(productConfiguration${pluginCipher || startupRecovery ? ', true' : ''})`))
-const configurationPath = creationLabel ? '.build/creation-cipher-' + creationLabel + '-native-review-configuration.json' : pluginCipher ? '.build/workspace-plugin-cipher-native-review-configuration.json' : pluginHost ? '.build/workspace-plugin-host-native-review-configuration.json' : pluginTarget ? '.build/workspace-plugin-native-review-configuration.json' : cipher ? '.build/creation-cipher-native-review-configuration.json' : '.build/workspace-native-review-configuration.json'
+const configurationPath = (() => {
+  if (creationLabel) return '.build/creation-cipher-' + creationLabel + '-native-review-configuration.json';
+  if (pluginCipher) return '.build/workspace-plugin-cipher-native-review-configuration.json';
+  if (pluginHost) return '.build/workspace-plugin-host-native-review-configuration.json';
+  if (pluginTarget) return '.build/workspace-plugin-native-review-configuration.json';
+  return cipher ? '.build/creation-cipher-native-review-configuration.json' : '.build/workspace-native-review-configuration.json';
+})()
 let configuration
 try { configuration = await readFile(configurationPath, 'utf8') }
 catch (error) { if ((!cipher && !pluginTarget) || error.code !== 'ENOENT') throw error; configuration = JSON.stringify({ schema: 'harmony-workspace-native-fixture/1', token: randomBytes(32).toString('hex') }) + '\n'; await writeFile(configurationPath, configuration, { flag: 'wx' }) }
@@ -119,4 +142,11 @@ if (pluginTarget && !pluginHost && !pluginCipher) {
 }
 await writeFile(assetsPath, assets.slice(0, -2) + extra + ']\n')
 const report = { target, bundleName: app.app.bundleName, page: 'pages/Index', productionUiSourceSha256: sha(original), dataProviderOverride: provider, nativeCipher: cipher, pluginTarget, pluginHost, pluginCipher, startupRecovery, workspaceMaxChunkBytes, productCoreReceipt: productCoreOption, productBuildPath: productBuildOption, productHapSha256: nativeBuild?.artifact.sha256, productCoreSha256: productCore === undefined ? undefined : sha(productCore), fixtureConfiguration: join(target, 'entry/src/main/resources/rawfile/workspace-fixture.json'), installed: false }
-await writeFile(creationLabel ? 'evidence/creation-cipher-' + creationLabel + '-native-review-project.json' : startupRecovery ? 'evidence/workspace-startup-native-review-project.json' : pluginCipher ? 'evidence/workspace-plugin-cipher-native-review-project.json' : pluginHost ? 'evidence/workspace-plugin-host-native-review-project.json' : pluginTarget ? 'evidence/workspace-plugin-native-review-project.json' : cipher ? 'evidence/creation-cipher-native-review-project.json' : 'evidence/creation-native-review-project.json', JSON.stringify(report, null, 2) + '\n'); console.log(JSON.stringify(report))
+await writeFile((() => {
+  if (creationLabel) return 'evidence/creation-cipher-' + creationLabel + '-native-review-project.json';
+  if (startupRecovery) return 'evidence/workspace-startup-native-review-project.json';
+  if (pluginCipher) return 'evidence/workspace-plugin-cipher-native-review-project.json';
+  if (pluginHost) return 'evidence/workspace-plugin-host-native-review-project.json';
+  if (pluginTarget) return 'evidence/workspace-plugin-native-review-project.json';
+  return cipher ? 'evidence/creation-cipher-native-review-project.json' : 'evidence/creation-native-review-project.json';
+})(), JSON.stringify(report, null, 2) + '\n'); console.log(JSON.stringify(report))

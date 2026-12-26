@@ -10,7 +10,12 @@ const targets = run([...base, 'list', 'targets']).trim().split(/\r?\n/); assert.
 const device = (...args) => run([...base, '-t', targets[0], ...args]); assert.equal(device('shell', 'pidof', owned.bundle).trim(), owned.pid)
 const lines = device('shell', 'hilog', '-P', owned.pid, '-x').split(/\r?\n/), records = []
 for (const line of lines.filter(line => /huks|hks|initSession|finishSession|updateSession/i.test(line))) {
-  const operation = /(?:initSession|HksInit|HuksInit)/i.test(line) ? 'init' : /(?:updateSession|HksUpdate)/i.test(line) ? 'update' : /(?:finishSession|HksFinish|HksSign)/i.test(line) ? 'finish' : /(?:abortSession|HksAbort)/i.test(line) ? 'abort' : 'other-huks'
+  const operation = (() => {
+    if (/(?:initSession|HksInit|HuksInit)/i.test(line)) return 'init';
+    if (/(?:updateSession|HksUpdate)/i.test(line)) return 'update';
+    if (/(?:finishSession|HksFinish|HksSign)/i.test(line)) return 'finish';
+    return /(?:abortSession|HksAbort)/i.test(line) ? 'abort' : 'other-huks';
+  })()
   const codes = [...line.matchAll(/(?:result|ret|code|err(?:or)?(?:Code)?|status)\s*(?:is\s*)?[:=]\s*(-?\d{1,10})/gi)].map(match => Number(match[1])); if (codes.length) records.push({ operation, codes })
 }
 const report = { at: new Date().toISOString(), pid: owned.pid, records: records.slice(-64), rawLogRetained: false, rawMessagesProjected: false, signaturesProjected: false, keysProjected: false }

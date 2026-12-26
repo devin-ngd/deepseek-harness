@@ -17,7 +17,15 @@ if (result.status === 0 && lines.length === 1 && approved.length === 1) {
   probe = { attempted: true, succeeded: response.status === 0 && model === 'CMM-AL10', hostExitCode: response.status, expectedModelMatched: model === 'CMM-AL10', rawOutputRetained: false }
 }
 const diagnostics = (result.stderr ?? ''), hints = { permissionDenied: /permission denied|access denied|拒绝访问/i.test(diagnostics), serverUnavailable: /connect.*fail|server.*(?:not|fail)|refused/i.test(diagnostics), authorizationRefused: /unauthorized|not authorized/i.test(diagnostics) }
-const report = { at: new Date().toISOString(), continuationEvidence: '2026-10-16T02:13Z user: 接好了', hostCommandSucceeded: result.status === 0, hostExitCode: result.status, stdoutBytes: Buffer.byteLength(result.stdout ?? ''), stderrBytes: Buffer.byteLength(diagnostics), helpStdoutBytes: Buffer.byteLength(help.stdout ?? ''), helpStderrBytes: Buffer.byteLength(help.stderr ?? ''), diagnosticHints: hints, listState: result.status === 0 ? raw === '' ? 'empty-output' : empty ? 'empty-list' : 'entries-present' : 'command-failed', emptyMarker: empty && raw ? '[Empty]' : null, targetEntryCount: lines.length, approvedTargetPresent: approved.length === 1, exactApprovedTargetAvailable: lines.length === 1 && approved.length === 1 && probe.succeeded, verbose, relevantHelp: helpLines, readOnlyProbe: probe, rawIdentifiersRetained: false, settingsChanged: false, serverStartedOrRestarted: false, installationAttempted: false, huksOperation: false, grantCreated: false }
+const report = { at: new Date().toISOString(), continuationEvidence: '2026-10-16T02:13Z user: 接好了', hostCommandSucceeded: result.status === 0, hostExitCode: result.status, stdoutBytes: Buffer.byteLength(result.stdout ?? ''), stderrBytes: Buffer.byteLength(diagnostics), helpStdoutBytes: Buffer.byteLength(help.stdout ?? ''), helpStderrBytes: Buffer.byteLength(help.stderr ?? ''), diagnosticHints: hints, listState: (() => {
+  if (result.status === 0) {
+    return (() => {
+  if (raw === '') return 'empty-output';
+  return empty ? 'empty-list' : 'entries-present';
+})();
+  }
+  return 'command-failed';
+})(), emptyMarker: empty && raw ? '[Empty]' : null, targetEntryCount: lines.length, approvedTargetPresent: approved.length === 1, exactApprovedTargetAvailable: lines.length === 1 && approved.length === 1 && probe.succeeded, verbose, relevantHelp: helpLines, readOnlyProbe: probe, rawIdentifiersRetained: false, settingsChanged: false, serverStartedOrRestarted: false, installationAttempted: false, huksOperation: false, grantCreated: false }
 const serialized = JSON.stringify(report, null, 2) + '\n'
 await writeFile('evidence/phase61-hdc-history-' + report.at.replaceAll(':', '-').replaceAll('.', '-') + '.json', serialized, { flag: 'wx' })
 await writeFile('evidence/phase61-hdc-inspection.json', serialized); console.log(JSON.stringify(report))

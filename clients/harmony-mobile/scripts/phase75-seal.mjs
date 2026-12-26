@@ -24,7 +24,10 @@ const sources = ['src/public-trust-protocol.ts', 'src/native-product-facade.ts',
 for (const file of sources) { const path = join(stage, 'source-overlay', file); await mkdir(dirname(path), { recursive: true }); await copyFile(file, path, constants.COPYFILE_EXCL) }
 const rollback = []
 for (const file of ['src/public-trust-protocol.ts', 'src/native-product-facade.ts', 'desktop-plugin/src/first-use.ts', 'harmony/entry/src/main/ets/product/NativeProductOwner.ets', 'harmony/entry/src/main/ets/product/ProductCore.d.ts', 'harmony/entry/src/main/ets/product/ProductCore.js', 'scripts/build-native.mjs']) {
-  const before = file.startsWith('harmony/') ? join('.build/native-data-channel-order-project', file.slice(8)) : file === 'scripts/build-native.mjs' ? join('.build/phase73.1-review-candidate/source-overlay', file) : join('.build/phase69-review-candidate/source', file)
+  const before = (() => {
+    if (file.startsWith('harmony/')) return join('.build/native-data-channel-order-project', file.slice(8));
+    return file === 'scripts/build-native.mjs' ? join('.build/phase73.1-review-candidate/source-overlay', file) : join('.build/phase69-review-candidate/source', file);
+  })()
   const path = join(stage, 'source-before', file); await mkdir(dirname(path), { recursive: true }); await copyFile(before, path, constants.COPYFILE_EXCL)
   rollback.push({ file, retainedBaseline: before, beforeSha256: hash(await readFile(before)), afterSha256: hash(await readFile(file)) })
 }

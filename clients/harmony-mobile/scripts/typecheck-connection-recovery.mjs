@@ -12,7 +12,7 @@ if (raw.error) throw new Error(ts.flattenDiagnosticMessageText(raw.error.message
 raw.config.compilerOptions.paths['@deepseek-ai/dsh-session'] = raw.config.compilerOptions.paths['@deepseek-ai/dsh-session/surface']
 // Match the existing product check: consume the vendor projects' declared build
 // outputs instead of compiling their independent source projects as client roots.
-raw.config.references = ['cordis', 'cosmokit', 'schemastery', 'loader', 'include', 'group'].map(name => ({ path: join(root, 'vendor', name) }))
+raw.config.references = ['vendor/cordis', 'vendor/cosmokit', 'vendor/schemastery', 'vendor/loader', 'vendor/include', 'vendor/group'].map(name => ({ path: join(root, name) }))
   .concat({ path: join(root, 'packages/typert/registry') })
 const parsed = ts.parseJsonConfigFileContent(raw.config, ts.sys, dirname(path))
 const program = ts.createProgram({ rootNames: names.map(name => resolve(name)), options: { ...parsed.options, strict: true, noEmit: true, composite: false, incremental: false }, projectReferences: parsed.projectReferences })

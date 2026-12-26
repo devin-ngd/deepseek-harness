@@ -70,8 +70,10 @@ async function sealedArchive(id) {
   const entry = manifest.artifacts.find(entry => entry.file.startsWith(id + '-') && entry.file.endsWith('.tgz')); assert.ok(entry, id)
   if (completeDesktop && id === 'harmony-mobile') {
     if (recoveryBaseline !== undefined) return completeArchive('evidence/workspace-desktop-panel-recovery-candidate.json', recoveryBaseline.entry)
-    return completeArchive(upgradeGrant ? 'evidence/workspace-desktop-grant-rc249-candidate.json'
-      : completeDesktopCommand ? 'evidence/workspace-desktop-command-complete-validation.json' : 'evidence/workspace-desktop-complete-validation.json', entry)
+    return completeArchive((() => {
+      if (upgradeGrant) return 'evidence/workspace-desktop-grant-rc249-candidate.json';
+      return completeDesktopCommand ? 'evidence/workspace-desktop-command-complete-validation.json' : 'evidence/workspace-desktop-complete-validation.json';
+    })(), entry)
   }
   const bytes = await readFile(join(review.destination, entry.file)); assert.equal(sha(bytes), entry.sha256)
   return { entry, bytes }
@@ -147,7 +149,14 @@ async function stageInstalledArchiveManager() {
   return { name: receipt.name, version: receipt.version, evidence, lockIntegrity: receipt.lockIntegrity,
     inventory: receipt.files, archive, sha256: sha(await readFile(archive)), exactDependencies: [] }
 }
-const thirdParty = installedArchiveManager ? await stageInstalledArchiveManager() : published !== undefined ? await stagePublishedPackage(published) : thirdPartyRequested ? await stageThirdParty() : undefined
+let thirdParty;
+if (installedArchiveManager) {
+  thirdParty = await stageInstalledArchiveManager();
+} else if (published !== undefined) {
+  thirdParty = await stagePublishedPackage(published);
+} else {
+  thirdParty = thirdPartyRequested ? await stageThirdParty() : undefined;
+}
 async function packArchiveBoundaryPackage({ name, variant, changed, count, directory, filename }) {
   const source = await realpath(variant.stage), stage = join(directory, 'package')
   assert.match(relative(await realpath('.build'), source).replaceAll('\\', '/'), /^workspace-installed-[\w-]+\/probe-[\w-]+\/(archive-workspace-controller|compact-settings-package)$/)
@@ -258,8 +267,10 @@ try {
 const registry = mirror?.endpoint ?? 'http://127.0.0.1:9/'
 await writeFile(npmConfig, 'registry=' + registry + '\noffline=' + !useMirror + '\nignore-scripts=true\nfetch-retries=0\n'); await writeFile(globalConfig, '')
 const harmony = await sealedArchive('harmony-mobile')
-const archive = recoveryBaseline !== undefined ? join(world, 'candidate', 'harmony-mobile.tgz')
-  : fieldPreflight === undefined ? join(world, 'harmony-mobile.tgz') : join(world, 'candidate', basename(harmony.entry.archive))
+const archive = (() => {
+  if (recoveryBaseline !== undefined) return join(world, 'candidate', 'harmony-mobile.tgz');
+  return fieldPreflight === undefined ? join(world, 'harmony-mobile.tgz') : join(world, 'candidate', basename(harmony.entry.archive));
+})()
 if (fieldPreflight !== undefined) {
   assert.equal(harmony.entry.sha256, fieldPreflight.diagnosticCandidate.desktopArchive.sha256)
   assert.equal(basename(archive), basename(previousHarmony.archive))
@@ -459,11 +470,20 @@ if (completeDesktop && result.exitCode === 0) {
 }
 const report = { at: new Date().toISOString(), world, exe, args, code: result.exitCode, signal: result.signal, timedOut: result.timedOut,
   passed: result.exitCode === 0 && !result.timedOut && changedThirdPartyFiles.length === 0 && (completeDesktopInstalled?.every(item => item.changed.length === 0) ?? true) && (!upgradeDesktop || desktopUpgrade !== undefined) && (!upgradeArchiveBoundary || archiveBoundaryUpdate !== undefined), archiveSha256: archives[0].sha256, reviewBundle: review.destination, archives, copiedRuntime: copied.runtime, sourceSha256, completeDesktopInstalled, desktopUpgrade, archiveBoundaryUpdate,
-  thirdParty: thirdParty ? { name: thirdParty.name, version: thirdParty.version,
-    ...(installedArchiveManager ? { installedCopyEvidence: thirdParty.evidence, lockIntegrity: thirdParty.lockIntegrity, originalRegistryArchive: false }
-      : published !== undefined ? { registryIntegrity: thirdParty.registryIntegrity, originalRegistryArchive: true }
-      : { dailyProfileSource: thirdParty.source, dailyProfileAccess: 'read-only copy of package files and lock integrity', lockIntegrity: thirdParty.lockIntegrity }),
-    exactDependencyPins: thirdParty.exactDependencies, files: thirdParty.inventory.length, archiveSha256: thirdParty.sha256, installedFilesChanged: changedThirdPartyFiles } : undefined,
+  thirdParty: (() => {
+    if (thirdParty) {
+      return { name: thirdParty.name, version: thirdParty.version,
+    ...((() => {
+      if (installedArchiveManager) {
+        return { installedCopyEvidence: thirdParty.evidence, lockIntegrity: thirdParty.lockIntegrity, originalRegistryArchive: false };
+      }
+      return published !== undefined ? { registryIntegrity: thirdParty.registryIntegrity, originalRegistryArchive: true }
+      : { dailyProfileSource: thirdParty.source, dailyProfileAccess: 'read-only copy of package files and lock integrity', lockIntegrity: thirdParty.lockIntegrity };
+    })()),
+    exactDependencyPins: thirdParty.exactDependencies, files: thirdParty.inventory.length, archiveSha256: thirdParty.sha256, installedFilesChanged: changedThirdPartyFiles };
+    }
+    return undefined;
+  })(),
   privateHome: testHome, profile: profileName, desktopArchiveInput, privateNpmConfig: npmConfig, globalNpmConfig: globalConfig, registry, offline: !useMirror, scriptsDisabled: true,
   mirror: mirror ? { packages: mirror.packages, requests: mirror.requests, errors: mirror.errors, rejectedUnknownPackage: mirror.rejectedUnknownPackage } : undefined,
   appStarted: false, userProfileUsed: false, realModels: 0, stdout: result.stdout, stderr: result.stderr }

@@ -15,8 +15,10 @@ const copied = JSON.parse(await readFile('evidence/workspace-installed-runtime.j
 const scenario = process.argv[2]?.replace('--combined=', '') ?? 'metadata'
 const completeDesktopCommand = scenario === 'device-command-complete'
 const nativeGrantDeadline = ['native-cipher-creation-workspace', 'native-cipher-devflow', 'native-cipher-official'].includes(scenario) && process.argv.length === 6
-const grantDeadlineArg = nativeGrantDeadline ? process.argv[5]
-  : (completeDesktopCommand || scenario === 'workspace-trace') && process.argv.length === 4 ? process.argv[3] : undefined
+const grantDeadlineArg = (() => {
+  if (nativeGrantDeadline) return process.argv[5];
+  return (completeDesktopCommand || scenario === 'workspace-trace') && process.argv.length === 4 ? process.argv[3] : undefined;
+})()
 const grantDeadline = grantDeadlineArg?.match(/^--grant-deadline(-rich)?=(evidence\/workspace-rc258-grant-deadline-desktop-promotion-[\w-]+\.json):([a-f0-9]{64})$/) ?? null
 const grantDeadlineRich = grantDeadline?.[1] === '-rich'
 assert.ok(!grantDeadlineRich || scenario === 'workspace-trace')
@@ -110,7 +112,22 @@ assert.ok(!rpcDiagnostics || scenario === 'native-cipher-rich')
 assert.ok(!bootReview || ['native-cipher-rich', 'native-cipher-devflow', 'native-cipher-official'].includes(scenario))
 assert.ok(!packagedDesktop || workspaceTrace || official || explicitCandidate !== undefined || exactCandidate !== undefined && scenario === 'native-cipher-devflow')
 assert.ok(!keyboard || native)
-const nativeProject = creationCandidate !== undefined ? 'evidence/creation-cipher-' + creationCandidate + '-native-review-project.json' : exactCandidate !== undefined ? 'evidence/workspace-cipher-diagnostic-' + exactCandidate + '-native-review-project.json' : rpcDiagnostics || bootReview ? 'evidence/workspace-cipher-diagnostic-boot-native-review-project.json' : panelCipher ? 'evidence/workspace-plugin-cipher-native-review-project.json' : panelTarget ? 'evidence/workspace-plugin-host-native-review-project.json' : creation ? 'evidence/creation-cipher-native-review-project.json' : cipher && keyboard ? 'evidence/workspace-cipher-keyboard-native-review-project.json' : cipher ? 'evidence/workspace-cipher-native-review-project.json' : focus ? 'evidence/workspace-focus-native-review-project.json' : keyboard ? 'evidence/workspace-keyboard-native-review-project.json' : 'evidence/workspace-native-review-project.json'
+const nativeProject = (() => {
+  if (creationCandidate !== undefined) {
+    return 'evidence/creation-cipher-' + creationCandidate + '-native-review-project.json';
+  }
+  if (exactCandidate !== undefined) {
+    return 'evidence/workspace-cipher-diagnostic-' + exactCandidate + '-native-review-project.json';
+  }
+  if (rpcDiagnostics || bootReview) return 'evidence/workspace-cipher-diagnostic-boot-native-review-project.json';
+  if (panelCipher) return 'evidence/workspace-plugin-cipher-native-review-project.json';
+  if (panelTarget) return 'evidence/workspace-plugin-host-native-review-project.json';
+  if (creation) return 'evidence/creation-cipher-native-review-project.json';
+  if (cipher && keyboard) return 'evidence/workspace-cipher-keyboard-native-review-project.json';
+  if (cipher) return 'evidence/workspace-cipher-native-review-project.json';
+  if (focus) return 'evidence/workspace-focus-native-review-project.json';
+  return keyboard ? 'evidence/workspace-keyboard-native-review-project.json' : 'evidence/workspace-native-review-project.json';
+})()
 const root = JSON.parse(await readFile('source.json', 'utf8')).dshRoot, require = createRequire(join(root, 'package.json'))
 const esbuild = require(require.resolve('esbuild', { paths: [join(root, 'node_modules/.pnpm')] })), yaml = require('js-yaml')
 const digestRequire = createRequire(join(root, 'packages/experimental/webworker-runtime/package.json'))
@@ -156,7 +173,10 @@ if (native) await writeFile(join(probeWorld, 'native-project.json'), JSON.string
 await mkdir(fixture); await mkdir(join(profile, 'node_modules'), { recursive: true })
 await writeFile(join(fixture, 'package.json'), JSON.stringify({ name: '@local/workspace-installed-probe', version: '0.0.0-test', type: 'module', main: 'index.mjs', dsh: { bundle: { patch: 'cordis.patch.yml' } } }) + '\n')
 await writeFile(join(fixture, 'cordis.patch.yml'), '- insert:\n    - id: workspace-installed-probe\n      name: "@local/workspace-installed-probe"\n')
-await esbuild.build({ entryPoints: [resolve(deviceCommand ? 'integration/workspace-installed-device-command.ts' : scenario === 'metadata' ? 'integration/workspace-installed-probe.ts' : 'integration/workspace-installed-combination.ts')], outfile: join(fixture, 'index.mjs'), bundle: true, platform: 'node', format: 'esm', target: 'node24',
+await esbuild.build({ entryPoints: [resolve((() => {
+  if (deviceCommand) return 'integration/workspace-installed-device-command.ts';
+  return scenario === 'metadata' ? 'integration/workspace-installed-probe.ts' : 'integration/workspace-installed-combination.ts';
+})())], outfile: join(fixture, 'index.mjs'), bundle: true, platform: 'node', format: 'esm', target: 'node24',
   external: ['@deepseek-ai/*'], plugins: [{ name: 'workspace-test-dependencies', setup(build) {
     build.onResolve({ filter: /^@deepseek-ai\/dsh-llm-replay$/ }, () => ({ path: join(root, 'packages/test-support/llm-replay/src/index.ts') }))
     build.onResolve({ filter: /^@deepseek-ai\/dsh-rich-inline\/message-projections$/ }, async () => {
@@ -293,8 +313,10 @@ if (nativeReleaseReview || nativeArchiveManager && initialSelectionRelease !== u
   for (const entry of release.archives) {
     assert.equal(digest(await readFile(entry.archive.path)), entry.archive.sha256)
     sourceSha256[entry.archive.path] = entry.archive.sha256
-    const variant = entry.name === compactSettingsPackage.name ? compactSettingsPackage :
-      entry.name === '@deepseek-ai/dsh-api-workspace-controller' ? archiveScopePackage : undefined
+    const variant = (() => {
+      if (entry.name === compactSettingsPackage.name) return compactSettingsPackage;
+      return entry.name === '@deepseek-ai/dsh-api-workspace-controller' ? archiveScopePackage : undefined;
+    })()
     if (variant !== undefined) {
       assert.equal(variant.inventory.length, entry.fileCount)
       assert.equal(digest(await readFile(join(variant.stage, entry.entry.path))), entry.entry.sha256)
@@ -360,19 +382,25 @@ if (scenario !== 'metadata') {
       assert.equal(harmony.version, entry.version)
       entry = harmony; archive = harmony.archive
     } else if ((packagedDesktop || completeDesktopCommand) && id === 'harmony-mobile') {
-      const pointerPath = archiveManagerDesktop ? 'evidence/workspace-desktop-archive-manager-boundary-candidate.json'
-        : closeCancellation ? 'evidence/workspace-desktop-close-cancellation-candidate.json'
-        : workspaceTrace ? 'evidence/workspace-desktop-trace-stdout-candidate.json'
-        : explicitDesktopReceipt ?? (completeDesktopCommand || exactCandidate !== undefined ? 'evidence/workspace-desktop-command-complete-validation.json' : 'evidence/workspace-desktop-complete-validation.json')
+      const pointerPath = (() => {
+        if (archiveManagerDesktop) return 'evidence/workspace-desktop-archive-manager-boundary-candidate.json';
+        if (closeCancellation) return 'evidence/workspace-desktop-close-cancellation-candidate.json';
+        if (workspaceTrace) return 'evidence/workspace-desktop-trace-stdout-candidate.json';
+        return explicitDesktopReceipt ?? (completeDesktopCommand || exactCandidate !== undefined ? 'evidence/workspace-desktop-command-complete-validation.json' : 'evidence/workspace-desktop-complete-validation.json');
+      })()
       const pointer = JSON.parse(await readFile(pointerPath, 'utf8'))
       const proof = await readFile(pointer.path); assert.equal(digest(proof), pointer.sha256)
       const complete = JSON.parse(proof)
-      const field = pointerPath === 'evidence/workspace-desktop-close-cancellation-candidate.json'
-        ? JSON.parse(await readFile('evidence/workspace-desktop-field-wss-fragments-installed.json', 'utf8'))
-        : workspaceTrace ? JSON.parse(await readFile('evidence/workspace-desktop-field-workspace-stop-installed.json', 'utf8'))
-        : ['evidence/workspace-desktop-panel-recovery-candidate.json',
+      let field;
+      if (pointerPath === 'evidence/workspace-desktop-close-cancellation-candidate.json') {
+        field = JSON.parse(await readFile('evidence/workspace-desktop-field-wss-fragments-installed.json', 'utf8'));
+      } else if (workspaceTrace) {
+        field = JSON.parse(await readFile('evidence/workspace-desktop-field-workspace-stop-installed.json', 'utf8'));
+      } else {
+        field = ['evidence/workspace-desktop-panel-recovery-candidate.json',
         'evidence/workspace-desktop-panel-recovery-workspace-stop-candidate.json'].includes(pointerPath)
-        ? JSON.parse(await readFile('evidence/workspace-desktop-field-rc253-installed.json', 'utf8')) : undefined
+        ? JSON.parse(await readFile('evidence/workspace-desktop-field-rc253-installed.json', 'utf8')) : undefined;
+      }
       assert.equal(complete.passed, true); assert.equal(complete.name, entry.name)
       let baselineSha256 = field?.archiveSha256 ?? entry.sha256
       if (scopeBatching || archiveManagerDesktop) {
@@ -421,8 +449,12 @@ if (scenario !== 'metadata') {
     if (packagedDesktop && id === 'harmony-mobile') {
       const original = await readFile(join(stage, 'lib/device.js'))
       assert.equal(digest(original), entry.deviceEntrySha256)
-      const suffix = Buffer.from(standaloneTls !== undefined || nativeStandalone || archiveManagerDesktop || grantDeadline !== null || pageDiagnostic !== null ? '\nexport { DeviceBindingDesktopRelay, DeviceWorkspaceAccess, WorkspaceError, openDesktopWssPorts };\n'
-        : workspaceTrace ? '\nexport { DeviceBindingDesktopRelay, WorkspaceError };\n' : '\nexport { DeviceBindingDesktopRelay };\n')
+      const suffix = Buffer.from((() => {
+        if (standaloneTls !== undefined || nativeStandalone || archiveManagerDesktop || grantDeadline !== null || pageDiagnostic !== null) {
+          return '\nexport { DeviceBindingDesktopRelay, DeviceWorkspaceAccess, WorkspaceError, openDesktopWssPorts };\n';
+        }
+        return workspaceTrace ? '\nexport { DeviceBindingDesktopRelay, WorkspaceError };\n' : '\nexport { DeviceBindingDesktopRelay };\n';
+      })())
       const projection = Buffer.concat([original, suffix])
       const path = join(fixture, 'device-relay-review.mjs')
       await writeFile(path, projection, { flag: 'wx' })
@@ -512,13 +544,20 @@ const patch = [
   { id: 'webserver', config: { host: '127.0.0.1', port: 0, compression: 'gzip', compressionLevel: 1, compressionThresholdBytes: 1024 } },
   { id: 'web-runtime', config: { openBrowser: false, printUrl: false, surfaceContext: false } },
   { id: 'credentials', config: { dshHome: home } },
-  ...(scenario === 'metadata' ? [] : [{ id: 'dsh-devflow', config: { presetIds: ['standard', 'devin', ...(blankCreationWorkspace && devflowSessionTarget !== undefined ? ['minimal'] : [])], includeUnpresetSessions: true } }]),
+  ...((() => {
+    if (scenario === 'metadata') return [];
+    return [{ id: 'dsh-devflow', config: { presetIds: ['standard', 'devin', ...(blankCreationWorkspace && devflowSessionTarget !== undefined ? ['minimal'] : [])], includeUnpresetSessions: true } }];
+  })()),
   ...(official ? [{ id: 'translator', config: { googleEndpoint: translation.endpoint + '/google', bingEndpoint: translation.endpoint + '/bing' } }, { id: 'cot-translation', config: { provider: 'google', targetLanguage: 'auto' } }] : []),
 ]
 await writeFile(join(profile, 'cordis.patch.yml'), yaml.dump(patch))
 if (diskAdmission) await promisify(execFile)(process.execPath, ['--import', 'tsx/esm', resolve('integration/seed-workspace-admission-sessions.mts'), probeWorld], { cwd: root, windowsHide: true, timeout: 30000 })
 const env = Object.fromEntries(['PATH', 'SystemRoot', 'WINDIR', 'ComSpec', 'PATHEXT'].filter(key => process.env[key] !== undefined).map(key => [key, process.env[key]]))
-if (admission) env.DSH_HARMONY_WORKSPACE_NATIVE_ADMISSION = fieldAdmission ? 'disk-field' : latencyAdmission ? 'disk-latency' : diskAdmission ? 'disk' : 'padded'
+if (admission) env.DSH_HARMONY_WORKSPACE_NATIVE_ADMISSION = (() => {
+  if (fieldAdmission) return 'disk-field';
+  if (latencyAdmission) return 'disk-latency';
+  return diskAdmission ? 'disk' : 'padded';
+})()
 if (rpcDiagnostics) env.DSH_HARMONY_WORKSPACE_NATIVE_RPC_DIAGNOSTICS = '1'
 if (packagedDesktop) { assert.ok(packagedRelay); env.DSH_HARMONY_WORKSPACE_PACKAGED_DESKTOP = '1' }
 if (nativeWss) env.DSH_HARMONY_WORKSPACE_NATIVE_WSS = '1'
@@ -561,7 +600,10 @@ for (const stream of [child.stdout, child.stderr]) stream.on('data', bytes => {
   output += bytes; process.stdout.write(bytes)
 })
 let timedOut = false
-const watchdog = setTimeout(() => { timedOut = true; child.kill() }, native ? 22 * 60 * 1000 : closeCancellation ? 240000 : 120000)
+const watchdog = setTimeout(() => { timedOut = true; child.kill() }, (() => {
+  if (native) return 22 * 60 * 1000;
+  return closeCancellation ? 240000 : 120000;
+})())
 const stopped = new Promise((resolve, reject) => { child.once('error', reject); child.once('close', (code, signal) => resolve({ code, signal })) })
 void stopped.catch(error => { void error /* The startup and completion owner below awaits the same result. */ })
 let completion

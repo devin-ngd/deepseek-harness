@@ -69,7 +69,10 @@ export function productButtonActions(ts, source) {
     const label = node.arguments[0], modifiers = attributes(ts, node, file), id = modifiers.get('id')?.[0]
     const resource = label !== undefined && ts.isCallExpression(label) && label.expression.getText(file) === '$r' ? label.arguments[0].text : null
     if (resource === null && id === undefined) return
-    result.push({ id: id === undefined ? null : /^'[^']*'$/.test(id) ? id.slice(1, -1) : id, resource, enabled: modifiers.get('enabled')?.[0] ?? null, onClick: modifiers.get('onClick')?.[0] ?? null })
+    result.push({ id: (() => {
+      if (id === undefined) return null;
+      return /^'[^']*'$/.test(id) ? id.slice(1, -1) : id;
+    })(), resource, enabled: modifiers.get('enabled')?.[0] ?? null, onClick: modifiers.get('onClick')?.[0] ?? null })
   })
   // Reparse each expression to remove source indentation without changing its tokens.
   for (const row of result) for (const name of ['enabled', 'onClick']) if (row[name] !== null) {

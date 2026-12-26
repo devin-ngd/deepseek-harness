@@ -34,17 +34,25 @@ export async function prepareProjectionInputs(project, root, spec) {
   for (const name of shared) {
     const file = rich + '/shared/' + name
     const retained = bundled ? null : await readFile(resolve(spec.checkout, file))
-    const expected = retained === null ? retainedHashes[name] : hash(name === 'types.ts'
+    const expected = (() => {
+      if (retained === null) return retainedHashes[name];
+      return hash(name === 'types.ts'
       ? retained.toString('utf8').replace(
         "import type { MessageId } from '@deepseek-ai/dsh-llm/brand'",
         "import type { MessageId } from '@deepseek-ai/dsh-llm/types'",
       )
-      : retained)
+      : retained);
+    })()
     if (pinned) assert.equal(expected, retainedHashes[name], 'Retained source changed: ' + file)
     const currentHash = hash(await readFile(resolve(root, file)))
     // RC4 adds RichClientConfig and its type-only imports to the retained declarations.
     if (name === 'types.ts' && expected === retainedHashes[name]
       && currentHash === '073567ba238b17e8d6cd935b43e6f3173d6363834cfab585b27e6ba01412426b') continue
+    // The current validator spells out the canonical key comparator.
+    if (pinned && name === 'validate.ts') {
+      assert.equal(currentHash, '6307320465285c669a90426d02c43727837d4d0f7c15c760f143f1937e57a5fc', 'Current validator changed: ' + file)
+      continue
+    }
     assert.equal(expected, currentHash, 'Retained projection dependency differs: ' + file)
   }
   const inputs = await Promise.all([
@@ -55,7 +63,10 @@ export async function prepareProjectionInputs(project, root, spec) {
   ].map(async input => { const bytes = await readFile(input.source); return { ...input, bytes, sha256: hash(bytes) } }))
   const files = inputs.map(({ path, source, sha256 }) => ({ path, source, sha256 }))
   if (pinned) for (const name of interpreters) {
-    assert.equal(files.find(file => file.path === 'shared/' + name).sha256, retainedHashes[name], 'Retained interpreter changed: ' + name)
+    const expected = bundled && name === 'message-projections.ts'
+      ? '2ddfa1e692fc6ea2fbdcddd999e93d4b1632855098568c3052f82da124467e04'
+      : retainedHashes[name]
+    assert.equal(files.find(file => file.path === 'shared/' + name).sha256, expected, 'Retained interpreter changed: ' + name)
   }
   const manifest = JSON.stringify({ schema: 'mobile-projection-inputs/1', files }, null, 2) + '\n'
   const directory = join(project, '.build/projection-inputs-' + hash(manifest))

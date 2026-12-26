@@ -1,3 +1,4 @@
+import { finalizeBundle } from './finalize-bundle.mjs'
 /** Build shared native owners and the existing scoped renderer from source; no device, model, key or network is activated. */
 import { readFile, writeFile, mkdir } from 'node:fs/promises'
 import { resolve, join } from 'node:path'
@@ -6,7 +7,12 @@ import { createHash } from 'node:crypto'
 import { projectionTsconfig } from './projection-source.mjs'
 const reportOption = process.argv.slice(2).filter(value => value.startsWith('--report='))
 if (reportOption.length > 1) throw new Error('Select one report filename')
-const reportName = reportOption.length === 0 ? process.argv.includes('--first-use-wiring') ? 'phase42-core-build.json' : 'product-core-build.json' : reportOption[0].slice('--report='.length)
+const reportName = (() => {
+  if (reportOption.length === 0) {
+    return process.argv.includes('--first-use-wiring') ? 'phase42-core-build.json' : 'product-core-build.json';
+  }
+  return reportOption[0].slice('--report='.length);
+})()
 if (!/^[a-z0-9-]+\.json$/.test(reportName)) throw new Error('Invalid local report filename')
 const root = JSON.parse(await readFile('source.json', 'utf8')).dshRoot, require = createRequire(join(root, 'package.json')), esbuild = require(require.resolve('esbuild', { paths: [join(root, 'node_modules/.pnpm')] })), tsconfig = await projectionTsconfig(resolve('.'), root)
 const entries = [['src/native-product-facade.ts', 'harmony/entry/src/main/ets/product/ProductCore.js', 'neutral'], ['src/native-paired-bridge.ts', 'harmony/entry/src/main/ets/paired/PairedCore.js', 'neutral'], ['src/product-rich-document.ts', 'harmony/entry/src/main/resources/rawfile/product-rich-document.js', 'browser'], ['src/workspace-document.ts', 'harmony/entry/src/main/resources/rawfile/workspace-document.js', 'browser'], ['src/workspace-rich-document.ts', 'harmony/entry/src/main/resources/rawfile/workspace-rich-document.js', 'browser']], reports = []
@@ -20,6 +26,7 @@ for (const [entry, output, platform] of entries) {
     tsconfig, metafile: true,
   })
   const imports = Object.values(built.metafile.outputs).flatMap(value => value.imports)
+  await finalizeBundle(output)
   if (imports.some(value => !['@ohos.util', '@ohos.url'].includes(value.path))) throw new Error('unexpected product runtime import')
   const sourceHashes = {}
   for (const path of Object.keys(built.metafile.inputs)) sourceHashes[path] = createHash('sha256').update(await readFile(resolve(path))).digest('hex')

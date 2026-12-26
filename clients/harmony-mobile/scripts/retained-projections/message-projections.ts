@@ -14,7 +14,10 @@ import { richToolDecisionSchema } from './tool-source-projection.ts'
 export function richProjectionHistoryStart(events: readonly SessionEvent[]): SessionSeq | null {
   let first: SessionSeq | null = null
   for (const event of events) {
-    const targets = event.type === 'rich-inline/source-offload' ? richSourceDecisionSchema.parse(event.data).targets : event.type === 'rich-inline/tool-offload' ? richToolDecisionSchema.parse(event.data).targets : []
+    const targets = (() => {
+      if (event.type === 'rich-inline/source-offload') return richSourceDecisionSchema.parse(event.data).targets
+      return event.type === 'rich-inline/tool-offload' ? richToolDecisionSchema.parse(event.data).targets : []
+    })()
     for (const target of targets) if (first === null || target.seq < first) first = target.seq
   }
   return first

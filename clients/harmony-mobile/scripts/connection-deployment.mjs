@@ -73,7 +73,10 @@ async function plan() {
       source: AUTHORIZATION.source, choice: AUTHORIZATION.choice, sentinelApproval: null, fabricatedToken: false,
       note: 'Recorded from the current user selection; not a Sentinel approval and not a fake token. The director reviews before executing.',
     },
-    candidate, paths, previous, attempt: attempt === null ? null : { label: attempt.label, steps: attempt.steps, signed: attempt.signed, install: attempt.install === null ? null : { success: attempt.install.success, status: attempt.steps.install.status }, inspect: attempt.inspect, launch: attempt.launch, actions: attempt.actions }, next: sequence, claimed: attempt === null ? [] : [...claimed],
+    candidate, paths, previous, attempt: (() => {
+      if (attempt === null) return null;
+      return { label: attempt.label, steps: attempt.steps, signed: attempt.signed, install: attempt.install === null ? null : { success: attempt.install.success, status: attempt.steps.install.status }, inspect: attempt.inspect, launch: attempt.launch, actions: attempt.actions };
+    })(), next: sequence, claimed: attempt === null ? [] : [...claimed],
     notExecuted: ['no file was written', 'no Java signer or verifier was started', 'no HDC command was sent', 'no install, launch or UI input occurred'],
     warnings: [candidate.matchesReviewed ? null : 'candidate artifact is unavailable or differs from the reviewed bytes', attempt === null ? 'no attempt exists; prepare creates the single fixed attempt' : null].filter(Boolean),
   }, null, 2))

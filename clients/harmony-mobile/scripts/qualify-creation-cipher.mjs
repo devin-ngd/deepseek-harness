@@ -110,7 +110,10 @@ if (work) {
   const headers = events.filter(event => event.type === 'request/header'); assert.ok(headers.length > 0)
   for (const header of headers) { const { provider, model, reasoningEffort } = header.data.header.config; assert.deepEqual({ provider, model, reasoningEffort }, observed.selection) }
 }
-const result = workspace ? 'creation-cipher-workspace' : work ? 'creation-cipher-work' : 'creation-cipher'
+const result = (() => {
+  if (workspace) return 'creation-cipher-workspace';
+  return work ? 'creation-cipher-work' : 'creation-cipher';
+})()
 const destination = await mkdtemp(join(review.destination, result + '-')), files = []
 const save = async (source, file) => { const bytes = await readFile(source), target = join(destination, file); await mkdir(dirname(target), { recursive: true }); await writeFile(target, bytes, { flag: 'wx' }); files.push({ source, file, bytes: bytes.length, sha256: sha(bytes) }) }
 await save(path, 'host.json'); await save(buildPath, 'build.json'); await save(build.artifact.path, 'workspacecheck-unsigned.hap')
@@ -132,5 +135,8 @@ const validation = { passed: true, fullGoalComplete: false, preset: observed.pre
   productionUiSourceSha256: project.productionUiSourceSha256, hapSha256: build.artifact.sha256, nativeChecks: native.checks, cipher: observed.cipher, files,
   limits: ['actual installed preset catalogue; model and effort choices supplied by an offline replay provider', 'software public test identity and opaque encrypted frames over HTTP loopback; HUKS/WSS untested', 'Index provider is substituted in the independent test app; production UI source unchanged', ...(work ? [] : ['no prompt after creation; selected-model dispatch remains unverified in this case']), 'no physical phone or daily activation'] }
 const output = join(destination, 'validation.json'); await writeFile(output, JSON.stringify(validation, null, 2) + '\n', { flag: 'wx' })
-await writeFile(`evidence/${result}${candidateLabel ? '-' + candidateLabel : selectedInstall === undefined ? '' : '-current'}-validation.json`, JSON.stringify({ path: output, sha256: sha(await readFile(output)), fullGoalComplete: false }, null, 2) + '\n')
+await writeFile(`evidence/${result}${(() => {
+  if (candidateLabel) return '-' + candidateLabel;
+  return selectedInstall === undefined ? '' : '-current';
+})()}-validation.json`, JSON.stringify({ path: output, sha256: sha(await readFile(output)), fullGoalComplete: false }, null, 2) + '\n')
 console.log(JSON.stringify({ passed: true, destination, files: files.length, modelTurns: expectedTurns, workspaceGranted: workspace }))
