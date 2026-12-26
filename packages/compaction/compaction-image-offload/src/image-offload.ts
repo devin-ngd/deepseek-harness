@@ -1,5 +1,6 @@
 /** Select and log permanent image omissions in current model-request order. */
 
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { Session, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { ImageOffloadTarget } from './projection.ts'
@@ -23,7 +24,9 @@ export function offloadOldestImages(session: Session, sourceEventSeqs: readonly 
     if (nodes[position] !== seq) position = nodes.indexOf(seq)
     const event = surface.eventAtPosition(position)
     position += 1
-    if (event === undefined) throw new Error(`image/offload: target seq ${seq} is not a current surface node`)
+    if (event === undefined) {
+      throw new HarnessError(`image/offload: target seq ${seq} is not a current surface node`, 'COMPACTION_OFFLOAD_TARGET_MISSING')
+    }
     if (event.type !== 'user/message' && event.type !== 'tool/result') continue
     // oxlint-disable-next-line typescript/no-non-null-assertion -- both input node types produce a message
     const message = session.deriveEventMessage(event)!

@@ -400,7 +400,10 @@ export class PlanModeController extends Service {
         }
         const approvedPlan = item.reviewedPlan ?? args.plan
         if (!/^#\s+\S/.test(approvedPlan.trim())) {
-          throw new Error('The approved plan must start with a Markdown heading; stay in plan mode and present it again.')
+          throw new PlanModeError(
+            'The approved plan must start with a Markdown heading; stay in plan mode and present it again.',
+            'PLAN_INVALID_REVIEW',
+          )
         }
         // Keep plan guidance for the rest of this assistant tool batch. The
         // silent selection is appended at the next accepted in-turn pre-step,

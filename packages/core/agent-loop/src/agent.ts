@@ -608,7 +608,7 @@ export class ReactLoopAgent implements Agent {
               deadline = new AbortController()
               const controller = deadline
               deadlineAt = performance.now() + this.loopCtx.agentLoop.config.foregroundRetryBudgetMs
-              timer = setTimeout(() => { controller.abort(new Error('foreground retry deadline')) },
+              timer = setTimeout(() => { controller.abort(new LlmError('foreground retry deadline', 'TIMEOUT')) },
                 this.loopCtx.agentLoop.config.foregroundRetryBudgetMs)
             } else if (deadline !== undefined) retryFailure = finish.failure
             if (deadline !== undefined && finish.failure.providerRetryAfterMs !== undefined

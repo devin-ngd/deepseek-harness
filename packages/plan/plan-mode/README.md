@@ -25,6 +25,8 @@ Plan mode asks an agent to explore and design before execution, then presents th
 <a id="use-this-package"></a>
 ## Use this package
 
+If the approved text lacks an initial Markdown heading, `PLAN_INVALID_REVIEW` keeps the Agent in plan mode. Present the corrected plan for review again.
+
 When plan mode is active, the agent works under your instructions and presents its plan for review instead of executing right away. The common path: configure the guidance text, enter plan mode with `/plan`, and review the finished plan when the agent calls `exit_plan_mode`.
 
 ### When to choose it

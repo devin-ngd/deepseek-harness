@@ -7,6 +7,10 @@
 
 import type { Session, SessionEvent, SessionSeq } from '@deepseek-ai/dsh-session'
 
+interface PairingSession {
+  readonly surface: Pick<Session['surface'], 'nodes' | 'replaceGeneration' | 'eventAtPosition'>
+}
+
 /** Incremental balance state for one session surface generation. */
 interface BalanceCache {
   /** Surface rewrite generation this state describes. */
@@ -23,7 +27,7 @@ interface BalanceCache {
   inProgressToolCalls: number
 }
 
-const balanceCacheBySession = new WeakMap<Session, BalanceCache>()
+const balanceCacheBySession = new WeakMap<PairingSession, BalanceCache>()
 
 /** Return how one surface event changes the in-progress tool-call count. */
 function eventDelta(event: SessionEvent): number {
@@ -39,7 +43,7 @@ function eventDelta(event: SessionEvent): number {
 
 /** Fold surface sequences not yet in the cache into its balance state. */
 function extendCache(
-  session: Session,
+  session: PairingSession,
   cache: BalanceCache,
   seqs: readonly SessionSeq[],
 ): BalanceCache {
@@ -68,7 +72,7 @@ function extendCache(
 }
 
 /** Return balance state synchronized with the current session surface. */
-function balanceCache(session: Session): BalanceCache {
+function balanceCache(session: PairingSession): BalanceCache {
   const surface = session.surface
   const seqs = surface.nodes
   const generation = surface.replaceGeneration
@@ -108,7 +112,7 @@ function cutBalance(cache: BalanceCache, seq: SessionSeq, offset: 0 | 1): boolea
  * @throws when the seq is absent from the current surface, a surface sequence has no
  * matching log event, or a tool result has no preceding open call.
  */
-export function toolPairingBalancedBefore(session: Session, seq: SessionSeq): boolean {
+export function toolPairingBalancedBefore(session: PairingSession, seq: SessionSeq): boolean {
   return cutBalance(balanceCache(session), seq, 0)
 }
 
@@ -120,6 +124,6 @@ export function toolPairingBalancedBefore(session: Session, seq: SessionSeq): bo
  * @throws when the seq is absent from the current surface, a surface sequence has no
  * matching log event, or a tool result has no preceding open call.
  */
-export function toolPairingBalancedAfter(session: Session, seq: SessionSeq): boolean {
+export function toolPairingBalancedAfter(session: PairingSession, seq: SessionSeq): boolean {
   return cutBalance(balanceCache(session), seq, 1)
 }

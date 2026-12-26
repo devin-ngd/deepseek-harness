@@ -25,6 +25,8 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+读取历史时，页大小无效会报 `SESSION_INVALID_PAGE_SIZE`，区间反向或越过日志末尾会报 `SESSION_INVALID_HISTORY_RANGE`。
+
 在必须存在会话的任何地方挂载 `dsh-session-store`。它在内存中创建并持有事件溯源的 `Session` 实例；持久存储由订阅 `session/event` 流的持久化插件叠加。
 
 Session Store 在 [`dsh-session-data`](../session-data/README.zh.md) 的数据层之上构建 `Session` 与 `SessionStore`。可写数据来自 `ctx.sessionData`（`create`、`open` 与 `fork`）。`Session.fromData(data, options)` 构造独立 Session，`SessionStore.prepare(data, options)` 以共享的 `SessionConstructionOptions`（`{ mode: 'create' | 'restore' }`）从调用方拥有的数据构造由 Store 拥有、尚未进入的 Session。发布保持显式：`await data.flush()` 后，所有者在其 fiber effect 中进入并公告 Session，并在 teardown 后关闭数据。这些成员通过模块增强进入定义接口，因此调用它们的程序要把 `@deepseek-ai/dsh-session-data` 声明为依赖。

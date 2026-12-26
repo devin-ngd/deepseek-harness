@@ -25,6 +25,8 @@ This package keeps long agent conversations working near the model's context lim
 <a id="use-this-package"></a>
 ## Use this package
 
+An invalid `recoveryPageSize` stops initialization with `COMPACTION_INVALID_CONFIG`. Use a positive safe integer.
+
 Mount this package to get automatic conversation condensation in a composition that already provides an LLM, session storage, and token measurement. The shipped `dsh` base enables it by default; mount it explicitly to control when condensation starts.
 
 ### What you get

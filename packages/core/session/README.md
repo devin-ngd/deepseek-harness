@@ -25,6 +25,8 @@ English | [中文](README.zh.md)
 <a id="use-this-package"></a>
 ## Use this package
 
+`SessionHistoryCopyError` identifies the event that cannot be copied losslessly by `seq` and carries the code `SESSION_HISTORY_COPY_FAILED`.
+
 Import this package wherever code reads, names, or checks Session data. It is a library: a composition has no row for it, and importing it provides no service. The plugin [`@deepseek-ai/dsh-session-store`](../session-store/README.md) provides `ctx.sessions`, and its README covers creating, appending to, reading, forking, and flushing sessions.
 
 ### When to use it

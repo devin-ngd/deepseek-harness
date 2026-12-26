@@ -4,6 +4,7 @@
  * @module @deepseek-ai/dsh-compaction-basic/config
  */
 
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { LlmCallConfig } from '@deepseek-ai/dsh-llm'
 import { deepFreeze } from '@deepseek-ai/dsh-util-values'
 import type {
@@ -73,7 +74,7 @@ export function resolveConfig(config: BasicCompactionConfig = {}): ResolvedConfi
     throw new Error('BasicCompactionConfig: auto must be a boolean')
   }
   if (config.recoveryPageSize !== undefined && (!Number.isSafeInteger(config.recoveryPageSize) || config.recoveryPageSize < 1)) {
-    throw new Error('BasicCompactionConfig: recoveryPageSize must be a positive safe integer')
+    throw new HarnessError('BasicCompactionConfig: recoveryPageSize must be a positive safe integer', 'COMPACTION_INVALID_CONFIG')
   }
 
   const headroomTokens = config.headroomTokens ?? 65_536

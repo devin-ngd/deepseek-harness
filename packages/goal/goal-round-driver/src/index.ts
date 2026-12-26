@@ -8,7 +8,7 @@ import { FiberState } from '@deepseek-ai/cordis'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import type { GoalMessageSource, GoalRef, GoalView } from '@deepseek-ai/dsh-goal'
-import { createUserMessage, LlmError, resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
+import { HarnessError, createUserMessage, LlmError, resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock, LlmFailure, MessageId, MessageSource } from '@deepseek-ai/dsh-llm'
 import type { Session, SessionEvent, UserMessage } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-subagent'
@@ -98,7 +98,10 @@ function renderThrown(value: unknown): string {
 export function apply(ctx: Context, config: Config = {}): void {
   const retryDelayMs = config.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS
   if (!Number.isInteger(retryDelayMs) || retryDelayMs < 0 || retryDelayMs > MAX_RETRY_DELAY_MS) {
-    throw new RangeError(`goal-round-driver.retryDelayMs must be an integer from 0 through ${MAX_RETRY_DELAY_MS}`)
+    throw new HarnessError(
+      `goal-round-driver.retryDelayMs must be an integer from 0 through ${MAX_RETRY_DELAY_MS}`,
+      'GOAL_INVALID_RETRY_DELAY',
+    )
   }
   const states = new Map<Agent, DriverState>()
   // Releases drivers still joining subagents when the plugin unloads.
@@ -151,6 +154,10 @@ export function apply(ctx: Context, config: Config = {}): void {
     return retryDelayMs > 0 && providerDefaults.mode === 'normal'
       && providerDefaults.retryableCodes.includes(failure.code)
       && (failure.providerRetryAfterMs ?? 0) <= MAX_RETRY_DELAY_MS
+  }
+
+  function hasRetryTimer(state: DriverState): boolean {
+    return state.retryTimer !== undefined
   }
 
   function clearRetry(state: DriverState): void {
@@ -208,14 +215,14 @@ export function apply(ctx: Context, config: Config = {}): void {
     }
 
     const goal = currentGoal(state)
-    if (!drivable(goal) || state.retryTimer !== undefined) return
+    if (!drivable(goal) || hasRetryTimer(state)) return
     // A round started while descendants progress would only wait for them.
     // Every goal mutation requests a checkpoint, so passing the recheck
     // proves this goal view is still current.
     const subagents = ctx.get('subagents')
     if (subagents !== undefined) {
       await Promise.race([subagents.waitForTreeWork(agent), unloading.promise])
-      if (!readyAfterCheckpoint(state) || state.retryTimer !== undefined) return
+      if (!readyAfterCheckpoint(state) || hasRetryTimer(state)) return
     }
     if (goal.roundsStarted >= goal.maxGoalRounds) {
       ctx.goals.block(agent, goalRef(goal), {

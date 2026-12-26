@@ -25,6 +25,8 @@ kind: "package-library"
 <a id="use-this-package"></a>
 ## 使用本包
 
+`SessionHistoryCopyError` 用 `seq` 标明无法无损复制的事件，错误码为 `SESSION_HISTORY_COPY_FAILED`。
+
 凡是读取、命名或校验 Session 数据的代码都导入本包。本包是库：组合中没有它的行，导入它也不会提供任何服务。`ctx.sessions` 由插件 [`@deepseek-ai/dsh-session-store`](../session-store/README.zh.md) 提供，会话的创建、追加、读取、fork 与刷新见该包的 README。
 
 ### 何时使用

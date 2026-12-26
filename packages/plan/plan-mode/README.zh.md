@@ -25,6 +25,8 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+获批文本缺少开头的 Markdown 标题时，系统会报 `PLAN_INVALID_REVIEW` 并保留计划模式。补上标题后重新提交审核。
+
 计划模式激活时，agent 会按你的指令行事，并先呈交计划供评审，而不是立即执行。常用路径：配置引导文本，用 `/plan` 进入计划模式，agent 调用 `exit_plan_mode` 时评审完成的计划。
 
 ### 何时选择

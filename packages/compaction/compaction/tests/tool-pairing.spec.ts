@@ -276,7 +276,7 @@ describe('tool-pairing cache refresh', () => {
         return seq === undefined ? undefined : events[seq]
       },
     }
-    const session = { surface } as unknown as Session
+    const session = { surface }
 
     expect(toolPairingBalancedAfter(session, nodes[2]!)).toBe(true)
     expect(eventReads).toBe(3)

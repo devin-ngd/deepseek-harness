@@ -11,7 +11,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import { defineTool, ToolArgsError } from '@deepseek-ai/dsh-tools'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { HarnessError, createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent, UserMessage } from '@deepseek-ai/dsh-session'
 import {
   escapeText,
@@ -418,7 +418,12 @@ function visibleCatalogDigest(agent: Agent): string | undefined {
   let latest: { seq: number; digest: string } | undefined
   for (let position = nodes.length - 1; position >= 0; position--) {
     const event = surface.eventAtPosition(position)
-    if (event === undefined) throw new Error(`skill catalog cannot read seq ${String(nodes[position])} below the current Session length`)
+    if (event === undefined) {
+      throw new HarnessError(
+        `skill catalog cannot read seq ${String(nodes[position])} below the current Session length`,
+        'SKILL_CATALOG_EVENT_MISSING',
+      )
+    }
     if (latest !== undefined && latest.seq > event.seq) continue
     if (event.type !== 'user/message' || event.data.source.kind !== 'skill-catalog') continue
     const entries = readCatalogEntries(event.data.source)

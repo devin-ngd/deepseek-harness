@@ -4,12 +4,14 @@ import { HarnessError } from '@deepseek-ai/dsh-error'
 
 /**
  * Every machine-routable plan-mode failure:
+ * - `PLAN_INVALID_REVIEW`: the reviewed plan lacks its heading and must be presented again.
  * - `PLAN_NOT_ACTIVE`: the caller's committed state is not plan mode; work without the exit tool.
  * - `PLAN_REVIEW_INTERRUPTED`: the plan-mode service was reloaded during the review; present the plan again.
  * - `PLAN_REVISION_REQUESTED`: the user chose to keep planning; revise the plan from the feedback in `message`.
  * - `PLAN_STATE_UNAVAILABLE`: the plan projection reader is not registered yet; await plugin activation before running an agent.
  */
 export type PlanModeErrorCode =
+  | 'PLAN_INVALID_REVIEW'
   | 'PLAN_NOT_ACTIVE'
   | 'PLAN_REVIEW_INTERRUPTED'
   | 'PLAN_REVISION_REQUESTED'

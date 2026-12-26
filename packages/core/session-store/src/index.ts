@@ -316,13 +316,16 @@ export class Session implements SessionInterface {
   private readPages<T>(options: SessionHistoryReadOptions, copy: (event: SessionEvent) => T): AsyncIterable<readonly T[]> {
     const { pageSize = 128, signal } = options
     if (!Number.isSafeInteger(pageSize) || pageSize < 1) {
-      throw new TypeError('session history pageSize must be a positive safe integer')
+      throw new HarnessError('session history pageSize must be a positive safe integer', 'SESSION_INVALID_PAGE_SIZE')
     }
     signal?.throwIfAborted()
     const from = SessionLogOffset(options.fromSeq ?? 0)
     const to = SessionLogOffset(options.toSeqExclusive ?? this.seq)
     if (from > to || to > this.seq) {
-      throw new RangeError(`session history range ${String(from)}..${String(to)} exceeds the current log`)
+      throw new HarnessError(
+        `session history range ${String(from)}..${String(to)} exceeds the current log`,
+        'SESSION_INVALID_HISTORY_RANGE',
+      )
     }
     return this.historyPages(from, to, pageSize, signal, copy)
   }
