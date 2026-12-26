@@ -1,11 +1,12 @@
 /** Isolated standard Web-plugin compatibility check without installed profiles or real models. */
 import { createRequire } from 'node:module'
-import { mkdtemp, mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
+import { cp, mkdtemp, mkdir, symlink, readFile, realpath, writeFile } from 'node:fs/promises'
 import { join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { spawn, execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { createHash } from 'node:crypto'
+import { rc2Aliases } from './rc2-shell.mjs'
 import { buildCommandFeedback } from './build-command-feedback.mjs'
 import { unpackWorkspaceReview } from './unpack-workspace-review.mjs'
 
@@ -33,6 +34,7 @@ const emulator = emulatorPluginTarget || emulatorFlow || process.argv.length ===
 const encryptedAdmission = process.argv.length === 3 && process.argv[2] === '--rich-admission-cipher'
 const admissionBoot = encryptedAdmission || process.argv.length === 3 && process.argv[2] === '--rich-admission'
 const richCombined = admissionBoot || process.argv.length === 3 && process.argv[2] === '--rich-combined'
+const historical = process.argv[2] === '--rich-review'
 const richReview = emulator || richCombined || process.argv.length === 3 && process.argv[2] === '--rich-review'
 const workflowRun = devflowReview || process.argv.length === 3 && process.argv[2] === '--devflow-run'
 const candidate = workflowRun || process.argv.length === 3 && process.argv[2] === '--devflow-candidate'
@@ -66,7 +68,7 @@ await writeFile(join(world, 'workspace.overlay.yml'), (graph ? '[]\n' : '- id: c
 const require = createRequire(join(root, 'package.json'))
 let archivePackage;
 if (richReview || devflowReview || accessDevflow) {
-  archivePackage = await unpackWorkspaceReview(richReview ? 'rich-inline' : 'devflow', world, root);
+  archivePackage = await unpackWorkspaceReview(richReview ? 'rich-inline' : 'devflow', world, root, historical ? resolve('.build/rc2-hostfix/node_modules') : undefined);
 } else {
   archivePackage = undefined;
 }
@@ -195,7 +197,16 @@ const hashes = async () => Object.fromEntries(await Promise.all(packageFiles.map
 const before = await hashes()
 let navigation
 if (!creation && !wire && (!access || accessDevflow) && !deviceCommand && !richSource) {
-  navigation = await buildCommandFeedback(join(world, 'navigation-package'))
+  const stage = join(world, 'navigation-package')
+  if (historical) {
+    const original = await unpackWorkspaceReview('harmony-mobile', world, root)
+    const dependencies = join(original.stage, 'node_modules')
+    await cp(original.stage, stage, { recursive: true, filter: path => path !== dependencies })
+    await symlink(dependencies, join(stage, 'node_modules'), 'junction')
+    navigation = { ...original, originalStage: original.stage, stage }
+  } else {
+    navigation = await buildCommandFeedback(stage)
+  }
   // The browser scenario supplies its own channel; this passive Host fixture activates only the real client face.
   await writeFile(join(navigation.stage, 'lib/index.js'), 'export function apply() {}\n')
 }
@@ -208,6 +219,7 @@ await writeFile(helper, ts.transpileModule(await readFile(join(root, 'vitest.sha
 const config = join(world, 'config.mjs')
 const rendererRequire = createRequire(join(root, 'packages/client/ui-renderer/package.json'))
 const uiAliases = richSource ? ['react', 'react/jsx-runtime', 'react-dom/client'].map(name => ({ name, path: rendererRequire.resolve(name).replaceAll('\\', '/') })) : []
+if (historical) uiAliases.push(...rc2Aliases())
 const specs = ['clients/harmony-mobile/integration/' + spec]
 if (richSource) for (const file of ['controller.client.spec.ts', 'preview.client.spec.ts']) specs.push('clients/harmony-mobile/.build/workspace-core-checkout/packages/experimental/rich-inline/tests/' + file)
 await writeFile(config, `import {standardDecoratorPlugin,vitestExecArgv} from ${JSON.stringify(pathToFileURL(helper).href)};
@@ -223,6 +235,7 @@ const env = Object.fromEntries(['PATH', 'SystemRoot', 'WINDIR', 'ComSpec'].filte
 Object.assign(env, { TEMP: tmp, TMP: tmp, DSH_HOME: join(world, 'home'), DSH_AGENTS_HOME: join(world, 'agents'),
   DSH_SNAPSHOT: 'replay', DSH_SNAPSHOT_REPLAY_ONLY: '1', DSH_TELEMETRY_DISABLED: '1',
   DSH_HARMONY_WORKSPACE_WORLD: world, DSH_TEST_CHROMIUM_EXECUTABLE_PATH: 'C:/Program Files/Google/Chrome/Application/chrome.exe', NO_COLOR: '1' })
+if (historical) env.DSH_HARMONY_REVIEW_INDEX = resolve('.build/rc2-hostfix/apps/web/dist/index.html')
 if (navigation) env.DSH_HARMONY_WORKSPACE_NAVIGATION = navigation.stage
 if (deviceBuild) env.DSH_HARMONY_DEVICE_COMMAND_ENTRY = join(deviceBuild.stage, 'lib/device.js')
 if (deviceProjection !== undefined) env.DSH_HARMONY_DEVICE_TEST_PROJECTION = deviceProjection

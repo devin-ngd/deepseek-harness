@@ -47,11 +47,11 @@ async function answer(label: 'Deny' | 'Allow'): Promise<void> {
 
 beforeAll(async () => {
   console.log('shell-check: booting shipped Web composition')
-  scaffold = await launchWebScaffold({ firstUse: true, extraInstallAnchors: [join(stage, 'package.json')], extraOverlayPath: [overlay], profile: { hmr: false, bundles: ['@deepseek-ai/dsh-experimental-harmony-mobile'], packages: [] } })
+  scaffold = await launchWebScaffold({ firstUse: true, extraOverlayPath: [overlay], profile: { hmr: false, packages: [{ dir: stage, enabled: true }, { dir: join(stage, 'node_modules/@deepseek-ai/dsh-experimental-rich-inline') }] } })
   console.log('shell-check: Web composition ready')
   assert.equal(scaffold.ctx.profileContext.name, 'desktop')
   assert.ok(scaffold.ctx.get('richInline'), 'Rich-inline prerequisite must activate before the device fixture')
-  fixture = await installShellDeviceFixture(scaffold.ctx, world)
+  fixture = await installShellDeviceFixture(scaffold.ctx, world, join(stage, 'lib/device-controls.mjs'))
   const initial = await scaffold.hostFetch('/'); assert.equal(initial.status, 200)
   console.log('shell-check: authenticated HTTP entry ready')
   browser = await launchTestChromium(); page = await newEnglishPage(browser)
@@ -127,7 +127,7 @@ it('uses the real question composer to deny a route and requires local stop befo
   assert.equal(await action('route-start').isDisabled(), true)
   assert.equal(fixture.events.at(-1)?.kind, 'error')
   await action('stop').click(); await expectState('stopped')
-  assert.equal(await action('route-start').isEnabled(), true)
+  await expect.poll(() => action('route-start').isEnabled()).toBe(true)
   observed.push({ check: 'confirmation-denied', session: firstSession, mutationLockedUntilStop: true })
 })
 
@@ -216,7 +216,7 @@ it('dismisses the actual confirmation without granting a route and unlocks chang
   assert.equal(await action('route-start').isDisabled(), true)
   assert.equal(fixture.events.at(-1)?.kind, 'error')
   await action('stop').click(); await expectState('stopped')
-  assert.equal(await action('route-start').isEnabled(), true)
+  await expect.poll(() => action('route-start').isEnabled()).toBe(true)
   observed.push({ check: 'confirmation-dismissed', noRouteGranted: true, verification: await fixture.verify() })
 })
 

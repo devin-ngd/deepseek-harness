@@ -30,6 +30,7 @@ it('saves drafts, distinguishes accepted actions from settlement and restores un
   const encryptedAdmission = process.env.DSH_HARMONY_WORKSPACE_ADMISSION_CIPHER === '1'
   assert.ok(world && richPackage && navigation)
   const root = resolve(import.meta.dirname, '../../..'), clientRoot = resolve(import.meta.dirname, '..')
+  const distIndex = process.env.DSH_HARMONY_REVIEW_INDEX ?? join(root, 'apps/web/dist/index.html')
   const scaffold = await launchWebScaffold({ firstUse: true, extraOverlayPath: join(world, 'workspace.overlay.yml'),
     profile: { hmr: false, packages: [{ dir: richPackage, enabled: true }, { dir: navigation, enabled: true }, ...(devflow === undefined ? [] : [{ dir: devflow, enabled: true }])] } })
   onTestFinished(() => scaffold.close())
@@ -83,13 +84,13 @@ it('saves drafts, distinguishes accepted actions from settlement and restores un
     const bindings: RemoteAccessBinding[] = [{ role: { name: 'rich-workspace-global', resource: 'global', actions }, resource: { kind: 'global' } },
       { role: { name: 'rich-workspace-session', resource: 'session', actions }, resource: { kind: 'session', id: sessionId } }]
     const stopPolicy = ctx.remoteAccess.registerPolicy('harmony-device', { bindings: principal => principal === peer.principal ? bindings : [] }); onTestFinished(stopPolicy)
-    const shell = await WorkspaceShell.open(join(root, 'apps/web/dist/index.html'), { maxFiles: 2000, maxFileBytes: 16 * 1024 * 1024, maxTotalBytes: 128 * 1024 * 1024 })
+    const shell = await WorkspaceShell.open(distIndex, { maxFiles: 2000, maxFileBytes: 16 * 1024 * 1024, maxTotalBytes: 128 * 1024 * 1024 })
     return () => {
       const channel = new WorkspaceChannel(ctx, { peer, signal: signal.signal, assertCurrent() {} }, { origin: 'https://workspace.dsh.invalid', maxRequestBytes: 1024 * 1024, maxResponseBytes: 16 * 1024 * 1024 }, shell)
       return new WorkspaceWireHost(channel, { maxChunkBytes: 65536, maxBufferedBytes: 32 * 1024 * 1024, maxBodyBytes: 16 * 1024 * 1024, maxBodies: 64, maxStreams: 32, maxRequestBytes: 2 * 1024 * 1024 })
     }
   }
-  const admitted = admissionBoot ? await workspaceAdmissionFixture(ctx, join(root, 'apps/web/dist/index.html'), close => { onTestFinished(close) }, encryptedAdmission) : undefined
+  const admitted = admissionBoot ? await workspaceAdmissionFixture(ctx, distIndex, close => { onTestFinished(close) }, encryptedAdmission) : undefined
   const createWire = admitted === undefined ? await basicWire() : () => admitted.wire
   let wire = createWire()
   const origin = admitted?.origin ?? 'https://workspace.dsh.invalid'

@@ -113,7 +113,7 @@ it('loads the valid chunk policy and executes actual device status commands only
       if (index > 0) expect(result.publicResult).toEqual({ enabled: false, expiresAt: null })
       results.push({ verb, state: result.state }); await expect.poll(() => composer.textContent()).toBe('')
     }
-    expect(unprotected).toBe(1); expect(protect).not.toHaveBeenCalled()
+    expect(unprotected).toBe(0); expect(protect).not.toHaveBeenCalled()
     expect(await credentials.readRecord(key)).toEqual(originalIdentity)
     await prepare('status'); await plugin.dispose()
     await expect.poll(() => chip.count()).toBe(1); await composer.press('Enter')
@@ -123,6 +123,7 @@ it('loads the valid chunk policy and executes actual device status commands only
     expect(events.filter(event => event.type === 'turn/start')).toEqual([])
     expect(events.filter(event => event.type === 'command/run')).toHaveLength(3)
     expect(events.filter(event => event.type === 'command/done')).toHaveLength(3)
+    expect(unprotected).toBe(0); expect(protect).not.toHaveBeenCalled()
     expect(modelCalls).toBe(0); ctx.llm.assertZeroRealCalls(); expect(pageErrors).toEqual([])
     await writeFile(join(world, 'observed.json'), JSON.stringify({ actualDeviceCommand: true, standardComposer: true, invalidChunkPolicyRejected: true,
       maxChunkBytes: 524288, maxPlaintextBytes: options.relay.e2e.maxPlaintextBytes, results, commands: 3, removedClaimRejected: true,

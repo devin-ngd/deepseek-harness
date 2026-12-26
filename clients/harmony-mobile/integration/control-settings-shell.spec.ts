@@ -21,7 +21,7 @@ beforeAll(async () => {
   assert.ok(world && stage && overlay)
   assert.equal(process.env.DSH_SNAPSHOT, 'replay')
   console.log('shell-check: starting source-settings Web composition')
-  const scaffold = await launchWebScaffold({ firstUse: true, extraInstallAnchors: [join(stage, 'package.json')], extraOverlayPath: [overlay], profile: { hmr: false, bundles: ['@deepseek-ai/dsh-experimental-harmony-mobile'], packages: [] } })
+  const scaffold = await launchWebScaffold({ firstUse: true, extraOverlayPath: [overlay], profile: { hmr: false, packages: [{ dir: stage, enabled: true }, { dir: join(stage, 'node_modules/@deepseek-ai/dsh-rich-inline') }] } })
   cleanup.push(() => scaffold.close())
   console.log('shell-check: Web composition ready')
   fixture = await installShellDeviceFixture(scaffold.ctx, world, hostFixture, hostFixture === undefined)
@@ -53,8 +53,7 @@ it(hostFixture === undefined
   const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
   const openPhoneSettings = async (): Promise<void> => {
     await openSettings(page, 'en')
-    await settings.getByRole('button', { name: 'Built-in plugins', exact: true }).click()
-    await settings.getByRole('tab', { name: 'Phone connection', exact: true }).click()
+    await settings.getByRole('button', { name: 'Phone connection', exact: true }).click()
     await panel.waitFor()
   }
   const action = (name: string) => panel.locator(`[data-harmony-action="${name}"]`)

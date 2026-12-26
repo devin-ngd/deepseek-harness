@@ -212,7 +212,10 @@ await writeFile(${JSON.stringify(removalReceipt)}, JSON.stringify({ name }), { f
       ownerCalls += 1
       return new Response('owner route')
     } }))
-    const desktopResponse = await fetch(new URL(legacyPath, ctx.webServer.getOrigin()), { signal: controller.signal })
+    const anonymous = await fetch(new URL(legacyPath, loginUrl.origin), { signal: controller.signal })
+    expect(anonymous.status).toBe(401)
+    expect(legacyCalls).toBe(0)
+    const desktopResponse = await fetch(new URL(legacyPath, loginUrl.origin), { headers: { cookie: browserCookie }, signal: controller.signal })
     expect(desktopResponse.status).toBe(200)
     expect(await desktopResponse.text()).toBe('desktop route')
     const ownerResponse = await fetch(new URL(ownerPath, loginUrl.origin), { headers: { cookie: browserCookie }, signal: controller.signal })

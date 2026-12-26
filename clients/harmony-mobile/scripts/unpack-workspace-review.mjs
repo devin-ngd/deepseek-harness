@@ -1,4 +1,5 @@
 /** Unpack an already sealed local candidate for the offline fixture; dependency junctions are not part of the package. */
+import { existsSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -6,8 +7,8 @@ import { readFile, readdir, mkdir, realpath, symlink } from 'node:fs/promises'
 import { join, resolve, dirname } from 'node:path'
 import { createHash } from 'node:crypto'
 
-/** @param name - one of the locally sealed self-owned plugins. @param world - test-owned output. @param root - trusted workspace dependency root. @returns extracted ordinary package and archive identity. */
-export async function unpackWorkspaceReview(name, world, root) {
+/** @param name - one of the locally sealed self-owned plugins. @param world - test-owned output. @param root - trusted workspace dependency root. @param runtime - optional archived host node_modules. @returns extracted ordinary package and archive identity. */
+export async function unpackWorkspaceReview(name, world, root, runtime) {
   assert.ok(['harmony-mobile', 'rich-inline', 'devflow'].includes(name))
   const pointer = JSON.parse(await readFile('evidence/workspace-review-bundle.json', 'utf8'))
   const manifest = JSON.parse(await readFile(join(pointer.destination, 'manifest.json'), 'utf8'))
@@ -25,10 +26,20 @@ export async function unpackWorkspaceReview(name, world, root) {
     if (name === 'harmony-mobile') return join(root, 'node_modules');
     return name === 'rich-inline' ? join(root, 'packages/experimental/rich-inline/node_modules') : resolve('.build/workspace-devflow-checkout/dsh-devflow/node_modules');
   })()
+  await linkReviewDependencies(stage, source, runtime)
+  return { stage, archive: path, sha256: entry.sha256, verifiedInventory: entry.inventory.length, dependencyLinks: 'test-only local dependencies' }
+}
+
+/** @param stage - fresh isolated candidate. @param source - installed dependency directory. @param runtime - optional archived host node_modules. @returns after linking resolved pnpm targets. */
+export async function linkReviewDependencies(stage, source, runtime) {
   for (const folder of await readdir(source)) {
     if (folder.startsWith('.')) continue
     const entries = folder.startsWith('@') ? (await readdir(join(source, folder))).map(child => folder + '/' + child) : [folder]
-    for (const item of entries) { const link = join(stage, 'node_modules', item); await mkdir(dirname(link), { recursive: true }); await symlink(await realpath(join(source, item)), link, 'junction') }
+    for (const item of entries) {
+      const link = join(stage, 'node_modules', item)
+      const dependency = runtime && existsSync(join(runtime, item)) ? runtime : source
+      await mkdir(dirname(link), { recursive: true })
+      await symlink(await realpath(join(dependency, item)), link, 'junction')
+    }
   }
-  return { stage, archive: path, sha256: entry.sha256, verifiedInventory: entry.inventory.length, dependencyLinks: 'test-only local dependencies' }
 }

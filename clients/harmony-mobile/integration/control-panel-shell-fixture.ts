@@ -25,10 +25,11 @@ export async function installShellDeviceFixture(ctx: Context, world: string, hos
   const authority = {}, protection = new FixedIdentityProtection(), alias = 'shell-fixture-desktop'
   const sealed: typeof DeviceCommand & { WindowsCurrentUserProtection: typeof WindowsCurrentUserProtection; DeviceBindingDesktopRelay: typeof DeviceBindingDesktopRelay } | undefined =
     hostFixture === undefined ? undefined : await import(pathToFileURL(hostFixture).href)
+  const legacy = hostFixture !== undefined && hostFixture.endsWith('device-controls.mjs')
   const protectionType = sealed?.WindowsCurrentUserProtection ?? WindowsCurrentUserProtection
   const unprotect = vi.spyOn(protectionType.prototype, 'unprotect').mockImplementation((value, binding) => protection.unprotect(value, binding))
   let mounts = 0, releases = 0
-  const mount = sealed === undefined ? undefined : vi.spyOn(sealed.DeviceBindingDesktopRelay.prototype, 'mount').mockImplementation(async () => {
+  const mount = sealed === undefined || legacy ? undefined : vi.spyOn(sealed.DeviceBindingDesktopRelay.prototype, 'mount').mockImplementation(async () => {
     mounts++
     return async () => { releases++ }
   })
@@ -50,10 +51,10 @@ export async function installShellDeviceFixture(ctx: Context, world: string, hos
     const offer = await owner.offer(authority, { publicSpki: phoneKey.publicSpki, credentialId: p256CredentialId(phoneKey.publicSpki) })
     await owner.confirm(authority, { schema: 'harmony-device-binding-reply/1', offer, signature: nodeE2EPrimitives.encode(await phoneKey.sign(deviceBindingReplyBytes(offer))) }, async () => true)
     const originalBinding = await storage.read()
-    const defaults: DeviceCommand.DeviceCommandOptions = JSON.parse(await readFile(new URL('../desktop-plugin/device.enabled.example.json', import.meta.url), 'utf8'))
+    const defaults: DeviceCommand.DeviceCommandOptions = JSON.parse(await readFile(legacy ? join(hostFixture, '../../device.enabled.example.json') : new URL('../desktop-plugin/device.enabled.example.json', import.meta.url), 'utf8'))
     const options: DeviceCommand.DeviceCommandOptions = { ...defaults, enabled: true, connectionMode: sealed === undefined ? 'window' : 'paired',
       desktopId: policy.desktopId, deviceId: policy.deviceId, identityAlias: alias, phoneIdentityAlias: policy.identityAlias, audience: policy.audience, wss: { ...defaults.wss, host: policy.audience } }
-    if (hostFixture !== undefined) {
+    if (hostFixture !== undefined && !legacy) {
       const { workspace }: Pick<DeviceCommand.DeviceCommandOptions, 'workspace'> =
         JSON.parse(await readFile(join(hostFixture, '../../workspace.enabled.example.json'), 'utf8'))
       assert.ok(workspace?.shell)
@@ -64,7 +65,9 @@ export async function installShellDeviceFixture(ctx: Context, world: string, hos
         wire: { maxChunkBytes: 65536, maxBufferedBytes: 33554432, maxBodyBytes: 16777216, maxBodies: 64, maxStreams: 32, maxRequestBytes: 1048576 },
       }
     }
-    plugin = ctx.plugin(sealed ?? DeviceCommand, options); await plugin
+    const { connectionMode, ...windowOptions } = options
+    plugin = ctx.plugin(sealed ?? DeviceCommand, legacy ? windowOptions : { ...windowOptions, connectionMode })
+    await plugin
     const events: { sessionId: string; type: string; commandId: string; state?: string; kind?: string }[] = []
     const turns: string[] = []
     const stopEvents = ctx.on('session/event', (session, event) => {
