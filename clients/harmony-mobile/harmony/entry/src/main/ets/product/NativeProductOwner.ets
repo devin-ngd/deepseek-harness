@@ -22,7 +22,7 @@ export interface NativeDeviceHistoryPolicy { maxBytes: number; maxSessions: numb
 export interface NativeProductConfiguration { deviceRecovery?: NativeDeviceRecoveryPolicy; deviceBindingMode?: boolean; deviceAutoConnect?: boolean; deviceReconnectMs?: number; deviceRelayAttemptMs?: number; deviceRelayUpgradeMs?: number; deviceRelayFirstFrameMs?: number; deviceRoutingTtlMs?: number; deviceCatalogRefreshMs?: number; deviceCatalogIdleRefreshMs?: number; deviceLan?: NativeDeviceLanAddress; deviceHistoryCache?: NativeDeviceHistoryPolicy; enabled: boolean; approvedHost: string; identityAlias: string; deviceApiVerified: number; maxCryptoBytes: number; maxTotalSendBytes: number; publicTrustMaxBytes: number; corePolicyJson: string; relay: NativeRelayBudgets }
 interface GrantRecord { credentialId: string }
 interface PairedRecord { pairId: string; audience: string; credentialId: string; desktopCredentialId: string; grant: GrantRecord }
-interface PublicRecord { identityAlias: string; desktopPublicSpki: string; paired: PairedRecord }
+interface PublicRecord { revoked: boolean; identityAlias: string; desktopPublicSpki: string; paired: PairedRecord }
 interface EnrollmentTicket { challengeId: string; desktopId: string; profileId: string; deviceId: string; expiresAt: number }
 interface EnrollmentInput { identityAlias: string; desktopPublicSpki: string; phonePublicSpki: string; signature: string; desktopBytes: number[]; phoneBytes: number[]; ticket: EnrollmentTicket; sessions: string[]; operations: string[]; audience: string; expiresAt: number; grantTtlMs: number }
 interface PublicIdentity { publicSpki: string; credentialId: string }
@@ -179,7 +179,14 @@ export class NativeProductOwner implements NativeProductRichPort, NativeWorkspac
     if (this.selectedScope !== '' && (JSON.parse(this.core().scopeInput(raw)) as SavedScope).key !== this.selectedScope) throw new Error('native selected scope mismatch')
     this.core().preview(raw); if (!compared || !networkApproved || deviceInfo.sdkApiVersion < 20 || this.filesDir === '') throw new Error('native connection configuration denied'); const record = JSON.parse(this.core().trustInput(raw)) as PublicRecord, previous = this.config, settings = JSON.parse(previous.corePolicyJson) as CommandIdentity; settings.enabled = true
     this.config = { enabled: true, approvedHost: record.paired.audience, identityAlias: record.identityAlias, deviceApiVerified: deviceInfo.sdkApiVersion, maxCryptoBytes: previous.maxCryptoBytes, maxTotalSendBytes: previous.maxTotalSendBytes, publicTrustMaxBytes: previous.publicTrustMaxBytes, corePolicyJson: JSON.stringify(settings), relay: previous.relay }
-    try { await this.verify(raw) } catch (error) { this.config = previous; throw new Error('native connection selection denied') }
+    try {
+      await this.verify(raw)
+    } catch (error) {
+      this.config = previous
+      // A selected local tombstone is a refusal, never a new connection configuration.
+      if (record.revoked && !previous.enabled) await this.core().showSavedRevocation(this.authority, raw, await this.savedPairing(true))
+      throw new Error('native connection selection denied')
+    }
     await this.close(); await this.foreground(); await this.core().pairOrResume(this.authority, raw, compared)
   }
   /** @param alias - identity name entered in the native UI. @param confirmed - explicit native UI decision for this alias, never a guest request. @returns public identity JSON after one absent-alias creation; unknown outcomes retain the key for local review. */

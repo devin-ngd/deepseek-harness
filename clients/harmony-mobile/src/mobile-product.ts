@@ -49,6 +49,20 @@ export class MobileProduct {
   get view(): MobileProductView { return this.productView(this.core?.model.view ?? null) }
   private productView(transcript: MobileProductView['transcript']): MobileProductView { return { pairing: this.pairing, connection: this.connection, error: this.error, ...this.catalog, selected: this.core?.model.owner.sessionId ?? '', transcript, rich: this.richMount } }
   private emit(final = false, transcript?: PhoneView): void { if (!this.closed || final) { try { this.publish(transcript === undefined ? this.view : this.productView(transcript)) } catch (error) { void error; this.failed = true } } }
+  /** Display only an explicitly selected local tombstone without enabling a disabled product.
+   * @param authority - native comparison decision.
+   * @param raw - user-selected document, matched against the selected scope on disk.
+   * @param stored - current file read by the native owner.
+   */
+  showSavedRevocation(authority: object, raw: string, stored: string): void {
+    if (authority !== this.authority || this.policy.enabled || this.closed || this.failed) throw new Error('product activation denied')
+    const saved = parsePublicTrustDocument(stored, this.policy.trustMaxBytes)
+    if (!publicTrustRecord(saved).revoked
+      || canonicalPublicTrust(saved) !== canonicalPublicTrust(parsePublicTrustDocument(raw, this.policy.trustMaxBytes))) throw new Error('saved revocation denied')
+    this.pairing = 'revoked'
+    this.connection = 'closed'
+    this.emit()
+  }
   /** @returns after reading only the configured app-private public record; default-disabled boot performs no IO. */
   async boot(): Promise<void> { if (this.closed) throw new Error('product closed'); const version = this.version; if (!this.policy.enabled) { this.emit(); return }; try { const record = await this.trust.load(), document = this.trust.savedDocument(); if (this.closed || version !== this.version) return; if (record !== null && document !== null && !record.revoked) await this.ports.verifyTrust(record, document); if (this.closed || version !== this.version) return; this.record = record; this.pairing = (() => {
     if (this.record === null) return 'unpaired'

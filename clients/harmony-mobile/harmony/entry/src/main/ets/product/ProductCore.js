@@ -22944,7 +22944,7 @@ var SHEETS = {
   }
 };
 
-// .build/projection-inputs-4f7f1e407e918e0de24ed4a48bbdf376fe8f966fb873ed00cb7b6fc094d9b563/shared/validate.ts
+// .build/projection-inputs-bbdf4e77638b180d0e10615897847dcc4ff70f0cfd8bef4044aa0e026679e0ba/shared/validate.ts
 var RICH_ID2 = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
 function isRichJson2(value, depth = 0) {
   if (depth > 16) return false;
@@ -23000,10 +23000,10 @@ function typedRichValuesValid2(values2) {
   return Object.values(values2).every(check2);
 }
 
-// .build/projection-inputs-4f7f1e407e918e0de24ed4a48bbdf376fe8f966fb873ed00cb7b6fc094d9b563/shared/limits.ts
+// .build/projection-inputs-bbdf4e77638b180d0e10615897847dcc4ff70f0cfd8bef4044aa0e026679e0ba/shared/limits.ts
 var RICH_MAX_CONTENT_BYTES2 = 2097152;
 
-// .build/projection-inputs-4f7f1e407e918e0de24ed4a48bbdf376fe8f966fb873ed00cb7b6fc094d9b563/shared/authored.ts
+// .build/projection-inputs-bbdf4e77638b180d0e10615897847dcc4ff70f0cfd8bef4044aa0e026679e0ba/shared/authored.ts
 function authoredContent2(source) {
   if (new TextEncoder().encode(source).byteLength > RICH_MAX_CONTENT_BYTES2) return null;
   let value;
@@ -23024,7 +23024,7 @@ function authoredFences2(text6) {
   return [...text6.matchAll(/^```rich-html\r?\n([\s\S]*?)\r?\n```[ \t]*(?=\r?\n|$)/gmu)].map((match) => ({ source: match[1] ?? "", start: match.index, end: match.index + match[0].length }));
 }
 
-// .build/projection-inputs-4f7f1e407e918e0de24ed4a48bbdf376fe8f966fb873ed00cb7b6fc094d9b563/shared/source-projection.ts
+// .build/projection-inputs-bbdf4e77638b180d0e10615897847dcc4ff70f0cfd8bef4044aa0e026679e0ba/shared/source-projection.ts
 var index = external_exports.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 var targetSchema = external_exports.object({
   seq: index.transform(SessionSeq),
@@ -23083,7 +23083,7 @@ function createRichSourceProjection(hash2) {
   };
 }
 
-// .build/projection-inputs-4f7f1e407e918e0de24ed4a48bbdf376fe8f966fb873ed00cb7b6fc094d9b563/shared/tool-source-projection.ts
+// .build/projection-inputs-bbdf4e77638b180d0e10615897847dcc4ff70f0cfd8bef4044aa0e026679e0ba/shared/tool-source-projection.ts
 var index2 = external_exports.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 var revision = index2.min(1);
 var blockId = external_exports.string().min(1).transform((value) => brandString(value));
@@ -23170,7 +23170,7 @@ function createRichToolSourceProjection(hash2) {
   };
 }
 
-// .build/projection-inputs-4f7f1e407e918e0de24ed4a48bbdf376fe8f966fb873ed00cb7b6fc094d9b563/shared/message-projections.ts
+// .build/projection-inputs-bbdf4e77638b180d0e10615897847dcc4ff70f0cfd8bef4044aa0e026679e0ba/shared/message-projections.ts
 function richProjectionHistoryStart(events) {
   let first = null;
   for (const event of events) {
@@ -23814,10 +23814,8 @@ function decodeRich(value, owner, limits) {
 }
 function failureView(failure2) {
   const value = object2(failure2);
-  return (() => {
-    if (value.code === "AUTH") return "";
-    return typeof value.message === "string" ? value.message : "desktop-failure";
-  })();
+  if (value.code === "AUTH") return "";
+  return typeof value.message === "string" ? value.message : "desktop-failure";
 }
 
 // src/follow-policy.ts
@@ -24466,6 +24464,19 @@ var MobileProduct = class {
       }
     }
   }
+  /** Display only an explicitly selected local tombstone without enabling a disabled product.
+   * @param authority - native comparison decision.
+   * @param raw - user-selected document, matched against the selected scope on disk.
+   * @param stored - current file read by the native owner.
+   */
+  showSavedRevocation(authority, raw, stored) {
+    if (authority !== this.authority || this.policy.enabled || this.closed || this.failed) throw new Error("product activation denied");
+    const saved = parsePublicTrustDocument(stored, this.policy.trustMaxBytes);
+    if (!publicTrustRecord(saved).revoked || canonicalPublicTrust(saved) !== canonicalPublicTrust(parsePublicTrustDocument(raw, this.policy.trustMaxBytes))) throw new Error("saved revocation denied");
+    this.pairing = "revoked";
+    this.connection = "closed";
+    this.emit();
+  }
   /** @returns after reading only the configured app-private public record; default-disabled boot performs no IO. */
   async boot() {
     if (this.closed) throw new Error("product closed");
@@ -24996,10 +25007,8 @@ var DeviceStartupFailure = class extends Error {
   bindingVerified;
 };
 function deviceStartupFailure(error62, stage, verified = false) {
-  return (() => {
-    if (error62 instanceof DeviceStartupFailure) return error62;
-    return new DeviceStartupFailure(stage, error62 instanceof SyntaxError ? "invalid" : "unavailable", verified, error62);
-  })();
+  if (error62 instanceof DeviceStartupFailure) return error62;
+  return new DeviceStartupFailure(stage, error62 instanceof SyntaxError ? "invalid" : "unavailable", verified, error62);
 }
 function deviceStartupDiagnosticText(error62, fallback) {
   const stage = error62 instanceof DeviceStartupFailure ? error62.stage : fallback, category = (() => {
@@ -25032,22 +25041,20 @@ var DeviceConnectionFailure = class extends Error {
 function deviceConnectionFailure(error62, stage, category = "unavailable") {
   if (error62 instanceof DeviceConnectionFailure) return error62;
   const safe = (() => {
-    if (error62 instanceof TransportError) return (() => {
-      if (error62.code === "timeout") return "timeout";
+    if (error62 instanceof TransportError) {
       return (() => {
+        if (error62.code === "timeout") return "timeout";
         if (error62.code === "closed") return "closed";
         return error62.code === "scope-denied" ? "refused" : category;
       })();
-    })();
+    }
     return error62 instanceof SyntaxError ? "invalid" : category;
   })();
   return new DeviceConnectionFailure(stage, safe, error62);
 }
 function deviceConnectionDiagnosticText(value) {
-  return (() => {
-    if (value === void 0 || !stages2.includes(value.stage) || !categories.includes(value.category)) return "";
-    return value.stage + "/" + value.category + (value.cleanupFailed === true ? " / cleanup-failed" : "");
-  })();
+  if (value === void 0 || !stages2.includes(value.stage) || !categories.includes(value.category)) return "";
+  return value.stage + "/" + value.category + (value.cleanupFailed === true ? " / cleanup-failed" : "");
 }
 
 // src/device-binding-protocol.ts
@@ -28644,6 +28651,10 @@ var NativeProductFacade = class {
     const result = JSON.stringify({ identityAlias: offer.identityAlias, desktopPublicSpki: offer.desktopPublicSpki, phonePublicSpki: offer.ticket.publicSpki, signature: offer.signature, desktopBytes, phoneBytes, ticket: offer.ticket, sessions: offer.sessions, operations: offer.operations, audience: offer.audience, expiresAt: offer.ticket.expiresAt, grantTtlMs: offer.grantTtlMs });
     report("shared-input-complete");
     return result;
+  }
+  /** @param authority - native confirmation. @param raw - selected saved tombstone. @param stored - current file read by the native owner. */
+  showSavedRevocation(authority, raw, stored) {
+    this.product.showSavedRevocation(authority, raw, stored);
   }
   /** @returns current local pairing state for the native decision page. */
   pairingState() {
