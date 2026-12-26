@@ -808,7 +808,7 @@ Source: [`packages/core/session/src/types.ts:390`](../packages/core/session/src/
 'rich-inline/source-offload': { targets: RichSourceTarget[] }
 ```
 
-Source: [`packages/experimental/rich-inline/src/host/source.ts:40`](../packages/experimental/rich-inline/src/host/source.ts)
+Source: [`packages/experimental/rich-inline/src/host/source.ts:42`](../packages/experimental/rich-inline/src/host/source.ts)
 
 <a id="rich-inlinetool-offload--log-only"></a>
 
@@ -823,7 +823,7 @@ Source: [`packages/experimental/rich-inline/src/host/source.ts:40`](../packages/
 'rich-inline/tool-offload': { targets: RichToolSourceTarget[] }
 ```
 
-Source: [`packages/experimental/rich-inline/src/host/tool-source.ts:50`](../packages/experimental/rich-inline/src/host/tool-source.ts)
+Source: [`packages/experimental/rich-inline/src/host/tool-source.ts:52`](../packages/experimental/rich-inline/src/host/tool-source.ts)
 
 ### `sandbox/*`
 
@@ -4930,7 +4930,7 @@ One of:
 
 SHA-256: `785b2e640d9df7acb9aef0f59626a2937910fc2fe357645d5a38681028d74e21`
 
-Sources: [`packages/experimental/rich-inline/src/host/source.ts:21`](../packages/experimental/rich-inline/src/host/source.ts)
+Sources: [`packages/experimental/rich-inline/src/host/source.ts:23`](../packages/experimental/rich-inline/src/host/source.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -4962,7 +4962,7 @@ Array of [`RichSourceTarget`](#persistence-type-sha256-785b2e640d9df7acb9aef0f59
 
 SHA-256: `546c9177afc4135099f480b0f7e73521755499aec3f29077b8ac49b09b28d74b`
 
-Sources: [`packages/experimental/rich-inline/src/host/tool-source.ts:33`](../packages/experimental/rich-inline/src/host/tool-source.ts)
+Sources: [`packages/experimental/rich-inline/src/host/tool-source.ts:35`](../packages/experimental/rich-inline/src/host/tool-source.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -6071,7 +6071,7 @@ Array of `number`.
 
 SHA-256: `4cd48f3e5108bd6ebedf7301c3638839b8b2b9db8dbd493974177fbdeb91a01b`
 
-Sources: [`packages/api/session-controller/src/types.ts:354`](../packages/api/session-controller/src/types.ts) · [`packages/attachment/attachment/src/brand.ts:6`](../packages/attachment/attachment/src/brand.ts) · [`packages/compaction/compaction/src/brand.ts:4`](../packages/compaction/compaction/src/brand.ts) · [`packages/core/session/src/types.ts:23`](../packages/core/session/src/types.ts) · [`packages/experimental/rich-inline/src/host/source.ts:19`](../packages/experimental/rich-inline/src/host/source.ts) · [`packages/experimental/rich-inline/src/shared/types.ts:11`](../packages/experimental/rich-inline/src/shared/types.ts) · [`packages/experimental/webhook/src/brand.ts:12`](../packages/experimental/webhook/src/brand.ts) · [`packages/experimental/webhook/src/brand.ts:6`](../packages/experimental/webhook/src/brand.ts) · [`packages/experimental/webhook/src/brand.ts:9`](../packages/experimental/webhook/src/brand.ts) · [`packages/feedback/message-feedback/src/types.ts:14`](../packages/feedback/message-feedback/src/types.ts) · [`packages/goal/goal/src/types.ts:17`](../packages/goal/goal/src/types.ts) · [`packages/interaction/action-cards/src/types.ts:12`](../packages/interaction/action-cards/src/types.ts) · [`packages/interaction/commands/src/brand.ts:22`](../packages/interaction/commands/src/brand.ts) · [`packages/interaction/user-approval/src/types.ts:17`](../packages/interaction/user-approval/src/types.ts) · [`packages/jobs/jobs/src/brand.ts:9`](../packages/jobs/jobs/src/brand.ts) · [`packages/llm/llm-retry/src/brand.ts:4`](../packages/llm/llm-retry/src/brand.ts) · [`packages/llm/llm/src/brand.ts:16`](../packages/llm/llm/src/brand.ts) · [`packages/llm/llm/src/brand.ts:31`](../packages/llm/llm/src/brand.ts) · [`packages/llm/llm/src/brand.ts:43`](../packages/llm/llm/src/brand.ts) · [`packages/llm/llm/src/brand.ts:67`](../packages/llm/llm/src/brand.ts) · [`packages/schedule/schedule/src/types.ts:14`](../packages/schedule/schedule/src/types.ts) · [`packages/session/session-title/src/types.ts:17`](../packages/session/session-title/src/types.ts) · [`packages/team/agent-team/src/types.ts:20`](../packages/team/agent-team/src/types.ts) · [`packages/team/agent-team/src/types.ts:32`](../packages/team/agent-team/src/types.ts) · [`packages/team/agent-team/src/types.ts:8`](../packages/team/agent-team/src/types.ts) · [`packages/workflow/workflow/src/types.ts:14`](../packages/workflow/workflow/src/types.ts)
+Sources: [`packages/api/session-controller/src/types.ts:354`](../packages/api/session-controller/src/types.ts) · [`packages/attachment/attachment/src/brand.ts:6`](../packages/attachment/attachment/src/brand.ts) · [`packages/compaction/compaction/src/brand.ts:4`](../packages/compaction/compaction/src/brand.ts) · [`packages/core/session/src/types.ts:23`](../packages/core/session/src/types.ts) · [`packages/experimental/rich-inline/src/host/source.ts:21`](../packages/experimental/rich-inline/src/host/source.ts) · [`packages/experimental/rich-inline/src/shared/types.ts:11`](../packages/experimental/rich-inline/src/shared/types.ts) · [`packages/experimental/webhook/src/brand.ts:12`](../packages/experimental/webhook/src/brand.ts) · [`packages/experimental/webhook/src/brand.ts:6`](../packages/experimental/webhook/src/brand.ts) · [`packages/experimental/webhook/src/brand.ts:9`](../packages/experimental/webhook/src/brand.ts) · [`packages/feedback/message-feedback/src/types.ts:14`](../packages/feedback/message-feedback/src/types.ts) · [`packages/goal/goal/src/types.ts:17`](../packages/goal/goal/src/types.ts) · [`packages/interaction/action-cards/src/types.ts:12`](../packages/interaction/action-cards/src/types.ts) · [`packages/interaction/commands/src/brand.ts:22`](../packages/interaction/commands/src/brand.ts) · [`packages/interaction/user-approval/src/types.ts:17`](../packages/interaction/user-approval/src/types.ts) · [`packages/jobs/jobs/src/brand.ts:9`](../packages/jobs/jobs/src/brand.ts) · [`packages/llm/llm-retry/src/brand.ts:4`](../packages/llm/llm-retry/src/brand.ts) · [`packages/llm/llm/src/brand.ts:16`](../packages/llm/llm/src/brand.ts) · [`packages/llm/llm/src/brand.ts:31`](../packages/llm/llm/src/brand.ts) · [`packages/llm/llm/src/brand.ts:43`](../packages/llm/llm/src/brand.ts) · [`packages/llm/llm/src/brand.ts:67`](../packages/llm/llm/src/brand.ts) · [`packages/schedule/schedule/src/types.ts:14`](../packages/schedule/schedule/src/types.ts) · [`packages/session/session-title/src/types.ts:17`](../packages/session/session-title/src/types.ts) · [`packages/team/agent-team/src/types.ts:20`](../packages/team/agent-team/src/types.ts) · [`packages/team/agent-team/src/types.ts:32`](../packages/team/agent-team/src/types.ts) · [`packages/team/agent-team/src/types.ts:8`](../packages/team/agent-team/src/types.ts) · [`packages/workflow/workflow/src/types.ts:14`](../packages/workflow/workflow/src/types.ts)
 
 `string`
 
@@ -8975,7 +8975,7 @@ Sources: [`packages/core/session/src/types.ts:300`](../packages/core/session/src
 
 SHA-256: `3f4e2f77dd1916ccc5f4b6a18be81e6677f744a251349ed402fd74340f535701`
 
-Sources: [`packages/experimental/rich-inline/src/host/source.ts:40`](../packages/experimental/rich-inline/src/host/source.ts)
+Sources: [`packages/experimental/rich-inline/src/host/source.ts:42`](../packages/experimental/rich-inline/src/host/source.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -8999,7 +8999,7 @@ Sources: [`packages/compaction/compaction-image-offload/src/projection.ts:25`](.
 
 SHA-256: `dee7a88fb285a364fb740111c09487edcfbda444ead471bded36ecce474231c9`
 
-Sources: [`packages/experimental/rich-inline/src/host/tool-source.ts:50`](../packages/experimental/rich-inline/src/host/tool-source.ts)
+Sources: [`packages/experimental/rich-inline/src/host/tool-source.ts:52`](../packages/experimental/rich-inline/src/host/tool-source.ts)
 
 | Property | Presence | Type |
 |---|---|---|

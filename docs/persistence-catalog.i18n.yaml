@@ -174,11 +174,11 @@
   en: 8b721731734c04aa
   zh: 8b721731734c04aa
 /session-persistence-event-catalog/events/rich-inline/rich-inline-source-offload-log-only:
-  en: cb1a51e95dc439eb
-  zh: ca1ccf1c8040db94
+  en: 305a31ddb3df88e6
+  zh: 0109a0b3fa777d3e
 /session-persistence-event-catalog/events/rich-inline/rich-inline-tool-offload-log-only:
-  en: 5e6b33c6ad83d44a
-  zh: c893669e8a396ce2
+  en: 7e8ce1eb8b298774
+  zh: c44f8bca2e387e6e
 /session-persistence-event-catalog/events/sandbox:
   en: ec841ab8439335b0
   zh: ec841ab8439335b0
@@ -1287,14 +1287,14 @@
   en: a005a6ee18098671
   zh: 68fbe8f003f13b6a
 /session-persistence-event-catalog/resolved-persistence-types/richsourcetarget:
-  en: 492cdf369c226858
-  zh: 1b3c081581f8fba5
+  en: 8f370cc2e1f3da28
+  zh: b0cb66cd01b46c4a
 /session-persistence-event-catalog/resolved-persistence-types/richsourcetarget~2:
   en: 40ba3ad130030d2f
   zh: 38fb5b828d2fe212
 /session-persistence-event-catalog/resolved-persistence-types/richtoolsourcetarget:
-  en: 8403010fa6146ac3
-  zh: d3eeb1b0f0735b3f
+  en: 24097cc5f3e2ab47
+  zh: 649ee5e68e353a87
 /session-persistence-event-catalog/resolved-persistence-types/richtoolsourcetarget~2:
   en: 840b5d615f98c132
   zh: 781f832099b70cfa
@@ -1470,8 +1470,8 @@
   en: eea69d548fd1f20a
   zh: 23bddbfa1473da0b
 /session-persistence-event-catalog/resolved-persistence-types/string:
-  en: f908b1241e4a0289
-  zh: 5bfc7ac6a097e2eb
+  en: fb5fe3295d69168d
+  zh: e21d6a8dc4558e50
 /session-persistence-event-catalog/resolved-persistence-types/string~2:
   en: 0089620bf4638263
   zh: 1922bef1713094bb
@@ -2181,14 +2181,14 @@
   en: be5d68f496675776
   zh: 9a341151829e4f99
 /session-persistence-event-catalog/resolved-persistence-types/targets:
-  en: 3cf2bc5e30b961e8
-  zh: 2dd8240541a3b721
+  en: 972a2ecd9fe53eb3
+  zh: 45a100b297f766c0
 /session-persistence-event-catalog/resolved-persistence-types/targets~2:
   en: ea05422da7a0bbb5
   zh: d6214353f9b10775
 /session-persistence-event-catalog/resolved-persistence-types/targets~3:
-  en: ed99118e77d7e6bd
-  zh: 8b73cfca9bb312b0
+  en: 44c5e7f8e16d2240
+  zh: b2bcf10ab23abc2f
 /session-persistence-event-catalog/resolved-persistence-types/task-teamid-version:
   en: b9b9931c83006ac1
   zh: 3fdb819fe976c292
