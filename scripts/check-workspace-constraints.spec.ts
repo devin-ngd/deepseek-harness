@@ -391,6 +391,19 @@ describe('package payload constraints', () => {
     } })).toContainEqual(expect.stringContaining('exports["./pipeline"] must expose'))
   })
 
+  it.each([
+    ['packages/web/web-fetch-http', 'lib/network-*.js'],
+    ['packages/experimental/rich-inline', 'lib/types/shared/**/*.js'],
+  ])('requires the exact runtime files of %s', (dir, required) => {
+    const manifest = JSON.parse(readFileSync(new URL(`../${dir}/package.json`, import.meta.url), 'utf8')) as WorkspaceManifest['manifest']
+    expect(checkWorkspaceManifest({ dir, manifest })).toEqual([])
+    for (const replacement of [[], ['lib/types/**/*.js']]) {
+      const files = manifest.files!.flatMap(file => file === required ? replacement : [file])
+      expect(checkWorkspaceManifest({ dir, manifest: { ...manifest, files } }))
+        .toEqual([expect.stringContaining('package.json files must be')])
+    }
+  })
+
   it('publishes the PTC registry from its single entry point', () => {
     const dir = 'packages/core/tool-registry-ptc'
     const manifest = JSON.parse(readFileSync(new URL(`../${dir}/package.json`, import.meta.url), 'utf8')) as WorkspaceManifest['manifest']

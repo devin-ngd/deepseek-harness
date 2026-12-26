@@ -196,6 +196,8 @@ export function readWorkspaceManifests(repositoryRoot: string): WorkspaceManifes
 }
 
 const packageFileExtras: Readonly<Record<string, readonly string[]>> = {
+  // Web Fetch loads its pinned HTTP transport only when a request needs it.
+  '@deepseek-ai/dsh-web-fetch-http': ['lib/network-*.js'],
   // Tools entry points share error classes and invocation stages through runtime chunks.
   '@deepseek-ai/dsh-tools': ['lib/pipeline.js', 'lib/shared-*.js'],
   // The embedded OAR implementation retains its upstream license.
@@ -348,6 +350,8 @@ export function expectedDshPackageFiles(manifest: PackageManifest, detailFiles: 
   const browserClient = exportDefault(manifest, './client')
   const bundle = manifest.dsh?.bundle
   const bundleFiles = bundle === undefined ? [] : bundlePatchFiles(bundle).map(file => file.replace(/^\.\//, ''))
+  // Rich Inline publishes its shared modules directly. Its Client CSS is bundled in lib/client.js.
+  const emittedJavaScript = manifest.name === '@deepseek-ai/dsh-rich-inline' ? 'lib/types/shared/**/*.js' : 'lib/types/**/*.js'
   const extras = [
     ...bundleFiles,
     ...(manifest.name ? packageFileExtras[manifest.name] ?? [] : []),
@@ -388,7 +392,7 @@ export function expectedDshPackageFiles(manifest: PackageManifest, detailFiles: 
     // browser-safe source channels rehomed off src so plain Node can import
     // them without type stripping) publish the emitted JS alongside the
     // declarations.
-    ...usesEmittedTreeDefaults(manifest) ? ['lib/types/**/*.js'] : [],
+    ...usesEmittedTreeDefaults(manifest) ? [emittedJavaScript] : [],
     'lib/types/**/*.d.ts',
     // A published declaration map plus `src` lets a consumer editor open the
     // implementation behind an exported declaration, and lets a plugin author

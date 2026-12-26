@@ -16,6 +16,10 @@
         "types": "./lib/types/client/index.d.ts",
         "default": "./lib/client.js"
       },
+      "./usage": {
+        "types": "./lib/types/shared/usage.d.ts",
+        "default": "./lib/types/shared/usage.js"
+      },
       "./types": {
         "types": "./lib/types/shared/types.d.ts",
         "default": "./lib/types/shared/types.js"
@@ -57,6 +61,10 @@
       "types": "./lib/types/client/index.d.ts",
       "default": "./lib/client.js"
     },
+    "./usage": {
+      "types": "./lib/types/shared/usage.d.ts",
+      "default": "./lib/types/shared/usage.js"
+    },
     "./types": {
       "types": "./lib/types/shared/types.d.ts",
       "default": "./lib/types/shared/types.js"
@@ -88,7 +96,7 @@
     "lib/index.js",
     "lib/client.js",
     "cordis.patch.yml",
-    "lib/types/**/*.js",
+    "lib/types/shared/**/*.js",
     "lib/types/**/*.d.ts",
     "lib/types/**/*.d.ts.map",
     "lib/**/*.js.map",
@@ -135,6 +143,7 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
+    "@deepseek-ai/dsh-error": "workspace:*",
     "@deepseek-ai/dsh-llm": "workspace:*",
     "@deepseek-ai/dsh-session": "workspace:*",
     "@deepseek-ai/dsh-session-format-catalog": "workspace:*",
@@ -146,6 +155,7 @@
     "@deepseek-ai/dsh-api-gateway": "workspace:*",
     "@deepseek-ai/dsh-api-remote-access": "workspace:*",
     "@deepseek-ai/dsh-client-connection": "workspace:*",
+    "@deepseek-ai/dsh-error": "workspace:*",
     "@deepseek-ai/dsh-typert-registry": "workspace:*",
     "@deepseek-ai/dsh-client-ui-user-questions": "workspace:*",
     "@deepseek-ai/dsh-user-questions": "workspace:*",
