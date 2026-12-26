@@ -524,11 +524,14 @@ export async function fileOperation(
                 throw fail('FS_STALE_VERSION', `${operation}. The target changed or disappeared. Read the current file before editing again.`, error)
               }
             }
-            const hint = win32Code === 1175
-              ? 'Windows could not remove the file being replaced. Read the file and check whether another process is using it before retrying.'
-              : win32Code === 32
+            const hint = (() => {
+              if (win32Code === 1175) {
+                return 'Windows could not remove the file being replaced. Read the file and check whether another process is using it before retrying.'
+              }
+              return win32Code === 32
                 ? 'Windows reported a sharing violation. Read the target again after the file is released.'
                 : 'Read the current file before retrying.'
+            })()
             throw fail(permission(error) ? 'FS_PERMISSION_DENIED' : 'FS_IO_ERROR', `${operation}. ${hint}`, error)
           }
           await fs.rename(tempPath, path)

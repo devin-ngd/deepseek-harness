@@ -24,10 +24,13 @@ export const TurnProcessNodeView = memo(function TurnProcessNodeView({
     : Math.max(1000, turn.end.time - turn.start.time)
   const duration = elapsedMs === undefined || stopped || reason === 'error' ? undefined
     : formatRunDuration(elapsedMs, t)
-  const label = live ? t('message.turnProcess.running') : stopped ? t('message.stopped')
-    : reason === 'error' ? t('message.turnProcess.failed')
-      : duration === undefined ? t('message.turnProcess.worked')
-        : t('message.turnProcess.took')
+  const label = (() => {
+    if (live) return t('message.turnProcess.running')
+    return stopped ? t('message.stopped')
+      : reason === 'error' ? t('message.turnProcess.failed')
+        : duration === undefined ? t('message.turnProcess.worked')
+          : t('message.turnProcess.took')
+  })()
   const announcement = stopped ? t('message.stopped')
     : reason === 'error' ? t('message.turnProcess.failed')
       : t('message.turnProcess.worked')

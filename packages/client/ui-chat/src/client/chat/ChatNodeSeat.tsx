@@ -105,9 +105,9 @@ export const ChatNodeSeat = memo(function ChatNodeSeat({
   const ownsDisclosure = routedNode?.kind === 'turn-process' || processAnswer || replyRow
   const foldable = processWindowReady
     && (liveProcess || processMember || ownsDisclosure)
-  const turnProcess = useMemo(() => processSpec === undefined
-    ? undefined
-    : {
+  const turnProcess = useMemo(() => {
+    if (processSpec === undefined) return undefined
+    return {
       spec: processSpec,
       compactLive,
       foldable,
@@ -116,7 +116,8 @@ export const ChatNodeSeat = memo(function ChatNodeSeat({
         : processPresentation?.hasExternalProcess === true)),
       open: processOpen,
       setOpen,
-    }, [
+    }
+  }, [
     compactLive, foldable, interleavedInput, keepReplies, processOpen, processSpec,
     processPresentation?.hasExternalProcess, processPresentation?.hasNonReplyProcess, setOpen,
   ])

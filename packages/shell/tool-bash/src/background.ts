@@ -55,13 +55,17 @@ export function processOutcome(
   proc: Pick<ShellProcess, 'status' | 'exitCode' | 'sandbox' | 'failure'> & { readonly signal: string | null },
   escalationModes: readonly SandboxMode[] = [],
 ): JobOutcome {
-  const base: JobOutcome = proc.sandbox?.runnerFailed === true
-    ? { status: 'failed', detail: 'sandbox runner failed before command execution' }
-    : proc.failure === 'provider'
-      ? { status: 'failed', detail: 'shell provider failed; command outcome unknown, check effects before retrying' }
-      : proc.status === 'killed'
-        ? { status: 'killed', detail: proc.signal !== null ? `signal: ${proc.signal}` : 'killed before exit' }
-        : { status: 'completed', detail: `exit code: ${proc.exitCode ?? 0}`, exitCode: proc.exitCode ?? 0 }
+  const base: JobOutcome = (() => {
+    if (proc.sandbox?.runnerFailed === true) {
+      return { status: 'failed', detail: 'sandbox runner failed before command execution' }
+    }
+    if (proc.failure === 'provider') {
+      return { status: 'failed', detail: 'shell provider failed; command outcome unknown, check effects before retrying' }
+    }
+    return proc.status === 'killed'
+      ? { status: 'killed', detail: proc.signal !== null ? `signal: ${proc.signal}` : 'killed before exit' }
+      : { status: 'completed', detail: `exit code: ${proc.exitCode ?? 0}`, exitCode: proc.exitCode ?? 0 }
+  })()
   const notes = sandboxNotes(proc.sandbox, escalationModes)
   return notes.length === 0 ? base : { ...base, detail: `${base.detail}; ${notes.join(' ')}` }
 }

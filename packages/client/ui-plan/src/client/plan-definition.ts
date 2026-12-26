@@ -17,7 +17,8 @@ export const planDefinition: ConversationNodeDefinition<SubmittedPlan> = {
   target: 'chat',
   match: (event) => {
     const plan = submittedPlan(event)
-    return plan === undefined ? null : { id: plan.callId,
+    if (plan === undefined) return null
+    return { id: plan.callId,
       role: event.type === 'tool/ptc-dispatch' || event.type === 'tool/result' ? 'update' : 'start' }
   },
   start: (_context, match) => submittedPlan(match.event) as SubmittedPlan,
