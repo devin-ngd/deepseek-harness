@@ -25,6 +25,8 @@ kind: "package-library"
 <a id="use-this-package"></a>
 ## 使用本包
 
+为已占用的事件类型注册不同的消息投影时会报 `SESSION_DUPLICATE_PROJECTION`。
+
 ### 何时使用
 
 当持久化与测试支持读取方需要在任何功能插件挂载前取得完整第一方已发布格式清单时，导入本库。功能组合不会注册或重排其条目。

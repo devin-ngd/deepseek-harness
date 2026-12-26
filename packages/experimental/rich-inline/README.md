@@ -24,6 +24,8 @@ This optional profile layer adds arbitrary HTML fragments, CSS and JavaScript in
 <a id="use-this-package"></a>
 ## Use this package
 
+The Host reads through the observed Session cursor when mounting a block or recovering actions. Rich tools report invalid inputs as `INVALID_ARGS` and a missing owning Agent as `TOOL_CONTEXT_UNAVAILABLE`.
+
 ### Install into a profile
 
 This checkout includes the required chat slot and Desktop container changes. Build and launch with `pnpm run dev:desktop`; subsequent launches can use `pnpm run start:desktop`. In **Plugins → Add plugin**, enter the absolute local `.tgz` path, finish installation and enable **@deepseek-ai/dsh-rich-inline**. Disabling the switch removes the layer and stops new rich interactions; saved conversation data remains. This package is unpublished: do not install it by name from a public registry.
@@ -221,7 +223,7 @@ The real Electron fixture checks hostile behavior and process settings. The nati
 
 <a id="usage-source"></a>
 
-The trusted `richInline.taskUsage(sessionId)` reads the Session without waking an Agent. `deriveRichTaskUsage(inspections)` combines task Sessions and deduplicates each Session ID and settlement sequence; inherited fork events remain billed to their original Session. Assistant message usage takes precedence over its embedded stream; otherwise the last usage chunk supplies the sample, including failed or cancelled attempts. Uncached input, cache read, cache write, output and reasoning have separate reported subtotals and missing counts. Reasoning is an output subset. Missing prices, total tokens and quality scores remain unknown; the API does not estimate them.
+The trusted `richInline.taskUsage(sessionId)` reads the Session without waking an Agent. `deriveRichTaskUsage(inspections)` from `@deepseek-ai/dsh-rich-inline/usage` combines task Sessions and deduplicates each Session ID and settlement sequence; inherited fork events remain billed to their original Session. Assistant message usage takes precedence over its embedded stream; otherwise the last usage chunk supplies the sample, including failed or cancelled attempts. Uncached input, cache read, cache write, output and reasoning have separate reported subtotals and missing counts. Reasoning is an output subset. Missing prices, total tokens and quality scores remain unknown; the API does not estimate them.
 
 Before a subsequent admitted step, complete settled `rich-html` sources of at least `sourceOffloadMinBytes` bytes (default 4096) receive durable `rich-inline/source-offload` decisions. Successful `rich_inline_publish` and `rich_inline_update` calls above that limit receive `rich-inline/tool-offload` decisions after their correlated successful result. Only model-request messages receive short references; full source, original tool arguments and audit streams remain unchanged for native presentation, mount recovery, history and forks. Interrupted messages, duplicate keys, adapter replay state and failed or unsettled calls retain their original model input.
 

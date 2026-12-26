@@ -16,7 +16,7 @@ import { queryCommandImages, queryContent } from './query-content.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import { admitEncodedImages, type EncodedImageAttachment, type ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
-import { createUserMessage, type ReasoningEffortId, type ContentBlock, type LlmRuntime } from '@deepseek-ai/dsh-llm'
+import { HarnessError, createUserMessage, type ReasoningEffortId, type ContentBlock, type LlmRuntime } from '@deepseek-ai/dsh-llm'
 import type { SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import { canonicalClientTimeZone } from '@deepseek-ai/dsh-util-time'
 import { WorkingDirectoryError } from '@deepseek-ai/dsh-working-directory'
@@ -225,7 +225,7 @@ export class HarnessSdkJsonRpcServer {
     }))
     if (serverOptions.offlineReplay === true) {
       const llm = ctx.get('llm')
-      if (llm === undefined) throw new Error('offline SDK requires the LLM service')
+      if (llm === undefined) throw new HarnessError('offline SDK requires the LLM service', 'SDK_LLM_UNAVAILABLE')
       this.releaseOfflineReplay = llm.requireOfflineReplay()
     }
     this.disposers.push(ctx.on('session/event', (session, event) => {
@@ -315,11 +315,13 @@ export class HarnessSdkJsonRpcServer {
       : brandString<ReasoningEffortId>(params.reasoningEffort)
     if (this.options.offlineReplay === true) {
       const llm = this.ctx.get('llm')
-      if (llm === undefined) throw new Error('offline SDK requires the LLM service')
+      if (llm === undefined) throw new HarnessError('offline SDK requires the LLM service', 'SDK_LLM_UNAVAILABLE')
       llm.assertOfflineReplayReady(provider, model)
     }
     if (!this.hasAdapterFor(provider)) {
-      if (this.options.offlineReplay === true) throw new Error('offline SDK refuses adapter fallback')
+      if (this.options.offlineReplay === true) {
+        throw new HarnessError('offline SDK refuses adapter fallback', 'SDK_OFFLINE_FALLBACK_REFUSED')
+      }
       if (provider !== 'deepseek-official') throw new Error(`no adapter registered for provider "${provider}"`)
       // The route requires the DeepSeek authentication service; a composition without one gets it with the fallback route.
       if (this.ctx.get('deepseekAuth') === undefined) this.authFiber = await this.ctx.plugin(DeepSeekAuth)
@@ -647,7 +649,7 @@ export class HarnessSdkJsonRpcServer {
     if (this.options.offlineReplay === true && this.initialized) {
       try {
         const llm = this.ctx.get('llm')
-        if (llm === undefined) throw new Error('offline SDK lost its LLM service')
+        if (llm === undefined) throw new HarnessError('offline SDK lost its LLM service', 'SDK_LLM_UNAVAILABLE')
         llm.assertOfflineReplayConsumed()
       } catch (error) { failures.push(error) }
     }

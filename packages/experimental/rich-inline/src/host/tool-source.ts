@@ -1,4 +1,6 @@
 /** Immutable source selections from successfully settled publication and state tools. */
+import { ToolArgsError } from '@deepseek-ai/dsh-tools'
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -59,24 +61,34 @@ function selected(events: readonly SessionEvent[], target: RichToolSourceTarget)
   const result = events.find(event => event.seq === target.resultSeq)
   if (original?.type !== 'assistant/message' || original.data.interrupted === true
     || original.data.message.source.replayState !== undefined || result?.type !== 'tool/result'
-    || result.data.message.isError === true || result.data.error !== undefined) throw new Error('rich-inline/tool-offload: ineligible settlement')
+    || result.data.message.isError === true || result.data.error !== undefined) {
+    throw new HarnessError('rich-inline/tool-offload: ineligible settlement', 'RICH_INELIGIBLE_SETTLEMENT')
+  }
   const part = original.data.message.content[target.partIndex]
-  if (part?.type !== 'tool-call' || !['rich_inline_publish', 'rich_inline_update'].includes(part.name)) throw new Error('rich-inline/tool-offload: invalid invocation')
+  if (part?.type !== 'tool-call' || !['rich_inline_publish', 'rich_inline_update'].includes(part.name)) {
+    throw new HarnessError('rich-inline/tool-offload: invalid invocation', 'RICH_INVALID_INVOCATION')
+  }
   const calls = events.filter(event => event.type === 'tool/call' && event.data.callId === part.id
     && event.data.turn === original.data.turn && event.data.step === original.data.step)
   const call = calls[0]
   if (calls.length !== 1 || call?.type !== 'tool/call' || call.data.name !== part.name || call.data.arguments !== part.arguments
     || result.data.message.toolCallId !== part.id || result.data.turn !== call.data.turn || result.data.step !== call.data.step
-    || !(original.seq < call.seq && call.seq < result.seq) || hash(part.arguments) !== target.sourceHash) throw new Error('rich-inline/tool-offload: invocation association or hash mismatch')
+    || !(original.seq < call.seq && call.seq < result.seq) || hash(part.arguments) !== target.sourceHash) {
+    throw new HarnessError('rich-inline/tool-offload: invocation association or hash mismatch', 'RICH_INVOCATION_MISMATCH')
+  }
   const input = part.name === 'rich_inline_publish' ? publishSchema.parse(JSON.parse(part.arguments)) : updateSchema.parse(JSON.parse(part.arguments))
   const outcome = outcomeSchema.parse(result.data.meta).richInline
   const renderRevision = outcome.kind === 'publish' ? outcome.renderRevision : updateSchema.parse(input).expectedRenderRevision
   if (outcome.kind !== (part.name === 'rich_inline_publish' ? 'publish' : 'data') || outcome.blockId !== target.blockId
     || input.blockId !== undefined && input.blockId !== target.blockId || renderRevision !== target.renderRevision
     || outcome.dataRevision !== target.dataRevision
-    || part.name === 'rich_inline_update' && updateSchema.parse(input).expectedDataRevision + 1 !== target.dataRevision) throw new Error('rich-inline/tool-offload: confirmed revision mismatch')
+    || part.name === 'rich_inline_update' && updateSchema.parse(input).expectedDataRevision + 1 !== target.dataRevision) {
+    throw new HarnessError('rich-inline/tool-offload: confirmed revision mismatch', 'RICH_REVISION_MISMATCH')
+  }
   const { sourceRef, ...identity } = target
-  if (reference(identity) !== sourceRef) throw new Error('rich-inline/tool-offload: reference mismatch')
+  if (reference(identity) !== sourceRef) {
+    throw new HarnessError('rich-inline/tool-offload: reference mismatch', 'RICH_REFERENCE_MISMATCH')
+  }
   return { original, part, input }
 }
 
@@ -88,13 +100,17 @@ export const richToolSourceProjection: SessionMessageProjection<'rich-inline/too
     const seen = new Set<string>()
     for (const target of decisionSchema.parse(event.data).targets) {
       const key = `${target.seq}:${target.partIndex}`
-      if (seen.has(key) || !context.nodes.includes(target.seq)) throw new Error('rich-inline/tool-offload: duplicate or absent surface target')
+      if (seen.has(key) || !context.nodes.includes(target.seq)) {
+        throw new HarnessError('rich-inline/tool-offload: duplicate or absent surface target', 'RICH_INVALID_SURFACE_TARGET')
+      }
       seen.add(key)
       const { original, part, input } = selected(context.events.filter(item => item.seq < event.seq), target)
       const message = changed.get(target.seq) ?? context.messages.get(target.seq) ?? original.data.message
       const current = message.content[target.partIndex]
       if (message.role !== 'assistant' || current?.type !== 'tool-call' || current.id !== part.id || current.name !== part.name
-        || current.arguments !== part.arguments) throw new Error('rich-inline/tool-offload: another projection changed the invocation')
+        || current.arguments !== part.arguments) {
+        throw new HarnessError('rich-inline/tool-offload: another projection changed the invocation', 'RICH_PROJECTION_CONFLICT')
+      }
       const retained = Object.fromEntries(Object.entries(input).filter(([field]) => !fields.includes(field as typeof fields[number])))
       const argumentsText = JSON.stringify({ ...retained, richSource: { sourceRef: target.sourceRef, blockId: target.blockId,
         renderRevision: target.renderRevision, dataRevision: target.dataRevision,
@@ -157,7 +173,9 @@ export function readRichToolSource(events: readonly SessionEvent[], sourceRef: s
     .find(item => item.sourceRef === sourceRef)
   if (target === undefined) return undefined
   const { input } = selected(events, target)
-  if (!fields.includes(field as typeof fields[number]) || !(field in input)) throw new Error('rich_inline_read: field is not present in this confirmed snapshot')
+  if (!fields.includes(field as typeof fields[number]) || !(field in input)) {
+    throw new ToolArgsError(['rich_inline_read: field is not present in this confirmed snapshot'])
+  }
   const value = input[field as keyof typeof input]
   return { sourceHash: target.sourceHash, text: typeof value === 'string' ? value : JSON.stringify(value) }
 }

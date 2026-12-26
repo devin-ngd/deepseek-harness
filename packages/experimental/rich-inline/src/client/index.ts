@@ -38,7 +38,7 @@ const EMPTY_PRESETS: readonly string[] = []
 export const inject = ['slots', 'locale', 'remote', 'fileUpload']
 
 function unwrap<T>(result: RemoteResult<T>): T {
-  if (!result.ok) throw new Error(result.error.message)
+  if (!result.ok) throw result.error
   return result.value
 }
 

@@ -37,7 +37,8 @@ import type {
   ToolUpdate,
 } from '@deepseek-ai/dsh-llm'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { LlmAdapter, LlmError, OfflineReplayCounter, type ReasoningEffortId, expandAssistantStream, offloadedImageText, requestImageHandleText, resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
+import { LlmAdapter, LlmError, type ReasoningEffortId, expandAssistantStream, offloadedImageText, requestImageHandleText, resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
+import { OfflineReplayCounter } from '@deepseek-ai/dsh-llm/offline-replay'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 
 declare module '@deepseek-ai/cordis' {

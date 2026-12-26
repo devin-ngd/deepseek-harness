@@ -68,9 +68,11 @@ function Notice({ tone, role, busy = false, group, actions, children }: {
   actions?: ReactNode
   children: ReactNode
 }) {
-  const icon = busy ? <IconLoadingOutlineRegular size={14} className={css.spin}/>
-    : tone === 'positive' ? <IconCheckCircleOutlineRegular size={14}/>
-      : tone === 'warning' || tone === 'danger' ? <IconWarningOutlineRegular size={14}/> : <IconInfoOutlineRegular size={14}/>
+  const icon = (() => {
+    if (busy) return <IconLoadingOutlineRegular size={14} className={css.spin}/>
+    if (tone === 'positive') return <IconCheckCircleOutlineRegular size={14}/>
+    return tone === 'warning' || tone === 'danger' ? <IconWarningOutlineRegular size={14}/> : <IconInfoOutlineRegular size={14}/>
+  })()
   return <div className={css.notice} data-tone={tone} role={group === undefined ? undefined : 'group'} aria-label={group}>
     <span className={css.noticeIcon} aria-hidden="true">{icon}</span>
     <p className={css.noticeText} role={role}>{children}</p>
@@ -134,11 +136,17 @@ function RichBlock({ messageId, blockId, useRich, open, close, addFile, update, 
     onClick={reload}/>)
   if (view.supported && !view.closed) tools.push(<ToolButton key="close" label={t('close')} icon={<IconCloseOutlineRegular size={16}/>}
     onClick={dismiss}/>)
-  const fallback = (reservation === null || view.closed || view.error !== null) && view.snapshot !== null
-    ? view.snapshot.manifest.fallbackText
-    : view.error !== null && view.snapshot === null ? legacyText ?? fallbackText : undefined
+  const fallback = (() => {
+    if ((reservation === null || view.closed || view.error !== null) && view.snapshot !== null) {
+      return view.snapshot.manifest.fallbackText
+    }
+    return view.error !== null && view.snapshot === null ? legacyText ?? fallbackText : undefined
+  })()
   return <section className={css.block} style={palette} data-rich-theme={appearance.theme} data-rich-inline-block={blockId} aria-label={t('label')}>
-    <Header t={t} state={loading ? t('loading') : view.supported ? undefined : t('web')} busy={loading} tools={tools}/>
+    <Header t={t} state={(() => {
+      if (loading) return t('loading')
+      return view.supported ? undefined : t('web')
+    })()} busy={loading} tools={tools}/>
     {view.supported && !view.closed && <input ref={input} type="file" className={css.file} onChange={(event) => {
       const file = event.currentTarget.files?.[0]
       event.currentTarget.value = ''
@@ -192,7 +200,10 @@ function Preview({ source, stopped, t, appearance }: { source: string; stopped: 
   const tools = view.reservation === null ? [] : [<ToolButton key="close" label={t('close')}
     icon={<IconCloseOutlineRegular size={16}/>} onClick={closePreview}/>]
   return <section className={css.block} style={palette} data-rich-theme={appearance.theme} data-rich-inline-preview aria-label={t('label')}>
-    <Header t={t} state={t(view.closed ? 'previewClosed' : stopped ? 'incomplete' : 'preview')} live={!view.closed && !stopped} tools={tools}/>
+    <Header t={t} state={t((() => {
+      if (view.closed) return 'previewClosed'
+      return stopped ? 'incomplete' : 'preview'
+    })())} live={!view.closed && !stopped} tools={tools}/>
     {view.error && <Notice tone="danger" role="alert">{t('previewError')}</Notice>}
     {view.reservation !== null && !view.error && <RichGuest reservation={view.reservation} height={view.height} className={css.guest} label={t('label')}/>}
     {(view.error || view.closed || nativeRich() === undefined || stopped) && <Disclosure label={t('source')}><pre>{source}</pre></Disclosure>}

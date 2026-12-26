@@ -325,16 +325,6 @@ const titleSnapshotProjectionDefinition = {
 } satisfies ProjectionDefinition<'titleSnapshot', SessionTitleSnapshot | null>
 
 /**
- * Bind a latest-title reader to the caller's projection registration lifetime.
- * @param ctx - context owning the reader.
- * @returns a synchronous reader of immutable title snapshots.
- */
-export async function registerTitleSnapshotReader(ctx: Context): Promise<(session: Session) => SessionTitleSnapshot | undefined> {
-  const handle = await ctx.sessionProjections.register(titleSnapshotProjectionDefinition)
-  return session => handle.stateOf(session) ?? undefined
-}
-
-/**
  * Fold the latest logged title without consulting mutable metadata.
  * @param events - live or persisted session log.
  * @returns the latest immutable title snapshot, or `undefined`.
@@ -353,6 +343,16 @@ export function foldSessionTitle(events: readonly SessionEvent[]): SessionTitleS
 
 /** Log-backed title fold plus asynchronous fallback generation. */
 export class SessionTitleService extends Service {
+  /**
+   * Bind a latest-title reader to the caller's projection registration lifetime.
+   * @param ctx - context owning the reader.
+   * @returns a synchronous reader of immutable title snapshots.
+   */
+  static async registerTitleSnapshotReader(ctx: Context): Promise<(session: Session) => SessionTitleSnapshot | undefined> {
+    const handle = await ctx.sessionProjections.register(titleSnapshotProjectionDefinition)
+    return session => handle.stateOf(session) ?? undefined
+  }
+
   static inject = ['sessions', 'sessionProjections', 'agents']
   static Config: z<Config> = z.object({
     fallbackMaxWords: z.number().step(1).min(1).required(),

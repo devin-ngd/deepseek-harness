@@ -1,4 +1,5 @@
 /** One trusted message block's transport, durable refresh and disposable native guest. */
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { MessageId } from '@deepseek-ai/dsh-llm/types'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
@@ -13,6 +14,10 @@ import { parseActionRequest, parseInvokeRequest, parseSaveDraftRequest } from '.
 import type { NativeRichBridge, RichCopyLabels, RichReservation } from './native.ts'
 import type { RichAppearance } from '../shared/theme.ts'
 import { richThemeCss, richThemeTokens } from '../shared/theme.ts'
+
+function displayError(error: unknown): string {
+  return error instanceof HarnessError ? `Error: ${error.message}` : String(error)
+}
 
 /** Unwrapped generated RPC methods; connection errors remain rejections. */
 export interface RichRpc {
@@ -134,7 +139,7 @@ export class RichBlockController {
     const generation = ++this.generation
     this.publish({ closed: false, error: null, repairing: false })
     void this.restart(messageId, blockId, generation).catch((error: unknown) => {
-      if (generation === this.generation) this.publish({ error: String(error), reservation: null })
+      if (generation === this.generation) this.publish({ error: displayError(error), reservation: null })
     })
     return () => { if (generation === this.generation) void this.close() }
   }
@@ -167,16 +172,18 @@ export class RichBlockController {
     const manifest = snapshot.manifest
     const limits = this.native.limits
     if (![limits.documentBytes, limits.sdkBytes, limits.guestPacketBytes, limits.hostPacketBytes]
-      .every(value => Number.isSafeInteger(value) && value > 0)) throw new Error('RICH_NATIVE_LIMITS_INVALID')
+      .every(value => Number.isSafeInteger(value) && value > 0)) {
+      throw new HarnessError('RICH_NATIVE_LIMITS_INVALID', 'RICH_NATIVE_LIMITS_INVALID')
+    }
     // Every mount, including restored sessions, starts with a viewport-sized surface.
     const sdk = guestSdk(mountId, manifest.renderRevision, limits.guestPacketBytes, currentGuestHeightCap())
-    if (new TextEncoder().encode(sdk).byteLength > limits.sdkBytes) throw new Error('RICH_SDK_TOO_LARGE')
+    if (new TextEncoder().encode(sdk).byteLength > limits.sdkBytes) throw new HarnessError('RICH_SDK_TOO_LARGE', 'RICH_SDK_TOO_LARGE')
     const appearance = this.appearance()
     const css = richThemeCss(appearance) + manifest.css
     const documentBytes = [manifest.html, css, manifest.js, sdk]
       .reduce((bytes, source) => bytes + new TextEncoder().encode(source).byteLength, 0)
     if (documentBytes > limits.documentBytes) {
-      throw new Error('RICH_DOCUMENT_TOO_LARGE')
+      throw new HarnessError('RICH_DOCUMENT_TOO_LARGE', 'RICH_DOCUMENT_TOO_LARGE')
     }
     const reservation = await this.native.acquire({ mountId, mountNonce: randomUUID(),
       html: manifest.html, css, js: manifest.js, sdk, ...this.copyLabels === undefined ? {} : { copy: this.copyLabels() } })
@@ -189,13 +196,13 @@ export class RichBlockController {
         void this.settleDraft().then(
           () => this.native?.send(reservation.lease, { type: 'native.close-ready', requestId, ok: true }),
           () => this.native?.send(reservation.lease, { type: 'native.close-ready', requestId, ok: false }),
-        ).catch((error: unknown) => { if (generation === this.generation) this.publish({ error: String(error) }) })
+        ).catch((error: unknown) => { if (generation === this.generation) this.publish({ error: displayError(error) }) })
         return
       }
-      if (value.type === 'native.closed') { void this.close().catch((error: unknown) => { this.publish({ error: String(error) }) }); return }
+      if (value.type === 'native.closed') { void this.close().catch((error: unknown) => { this.publish({ error: displayError(error) }) }); return }
       if (value.type === 'native.error') { this.publish({ error: String(value.code) }); void this.close(); return }
       this.chain = this.chain.then(() => this.receive(value, generation)).catch((error: unknown) => {
-        if (generation === this.generation) this.publish({ error: String(error) })
+        if (generation === this.generation) this.publish({ error: displayError(error) })
       })
       return this.chain
     })
@@ -259,7 +266,7 @@ export class RichBlockController {
     if (packet.type === 'update.ready') {
       const barrier = this.updateBarrier
       if (barrier !== null && packet.payload.requestId === barrier.id) {
-        if (typeof packet.payload.error === 'string') barrier.reject(new Error(packet.payload.error))
+        if (typeof packet.payload.error === 'string') barrier.reject(new HarnessError(packet.payload.error, 'RICH_UPDATE_REJECTED'))
         else barrier.resolve()
       }
       return
@@ -294,23 +301,23 @@ export class RichBlockController {
       switch (packet.type) {
         case 'draft.save': {
           const parsed = parseSaveDraftRequest(request)
-          if (parsed === null) throw new Error('INVALID_DRAFT')
+          if (parsed === null) throw new HarnessError('INVALID_DRAFT', 'RICH_INVALID_DRAFT')
           const receipt = await this.rpc.saveDraft(parsed)
           this.publish({ inputWarning: !receipt.accepted })
           response = { requestId: packet.packetId, receipt }; break
         }
         case 'action.invoke': {
           const parsed = parseInvokeRequest(request)
-          if (parsed === null) throw new Error('INVALID_ACTION')
+          if (parsed === null) throw new HarnessError('INVALID_ACTION', 'RICH_INVALID_ACTION')
           response = { requestId: packet.packetId, receipt: await this.rpc.invoke(parsed) }; break
         }
         case 'action.status': {
           const parsed = parseActionRequest(request)
-          if (parsed === null) throw new Error('INVALID_ACTION_LOOKUP')
+          if (parsed === null) throw new HarnessError('INVALID_ACTION_LOOKUP', 'RICH_INVALID_ACTION_LOOKUP')
           response = { requestId: packet.packetId, result: await this.rpc.status(parsed) }; break
         }
       }
-    } catch (error) { response = { requestId: packet.packetId, error: String(error) } }
+    } catch (error) { response = { requestId: packet.packetId, error: displayError(error) } }
     if (generation !== this.generation || packet.mountId !== this.mountId) return
     this.packets.set(packet.packetId, { json, response })
     if (this.packets.size > 64) { const key = this.packets.keys().next().value; if (key !== undefined) this.packets.delete(key) }
@@ -335,7 +342,7 @@ export class RichBlockController {
     this.timer = setTimeout(() => {
       this.timer = null
       void this.refresh(generation).catch((error: unknown) => {
-        if (generation === this.generation) this.publish({ error: String(error) })
+        if (generation === this.generation) this.publish({ error: displayError(error) })
       }).finally(() => { this.schedule(generation) })
     }, delay)
   }
@@ -417,7 +424,7 @@ export class RichBlockController {
    * @param receiptId - uploader receipt; file intentions alone cannot mint a grant.
    */
   async registerFile(receiptId: RichRegisterFileRequest['receiptId']): Promise<void> {
-    if (this.mountId === null) throw new Error('NOT_MOUNTED')
+    if (this.mountId === null) throw new HarnessError('NOT_MOUNTED', 'RICH_NOT_MOUNTED')
     await this.rpc.registerFile({ sessionId: this.sessionId, mountId: this.mountId, receiptId })
     await this.refresh(this.generation)
   }
@@ -477,7 +484,7 @@ export class RichBlockController {
       this.publish({ snapshot })
       await this.createGuest(snapshot, generation)
     } catch (error) {
-      if (generation === this.generation) this.publish({ error: String(error) })
+      if (generation === this.generation) this.publish({ error: displayError(error) })
       throw error
     }
   }
@@ -490,7 +497,7 @@ export class RichBlockController {
       const id = randomUUID()
       const barrier = new Promise<void>((resolve, reject) => {
         this.updateBarrier = { id, resolve, reject }
-        timeout = setTimeout(() => { reject(new Error('UPDATE_SYNC_TIMEOUT')) }, 15000)
+        timeout = setTimeout(() => { reject(new HarnessError('UPDATE_SYNC_TIMEOUT', 'RICH_UPDATE_SYNC_TIMEOUT')) }, 15000)
       })
       await Promise.all([this.send('prepare.update', { requestId: id }), barrier])
     } catch (error) { await this.send('update.cancel', {}); throw error }
@@ -508,7 +515,7 @@ export class RichBlockController {
   /** Revoke the channel before terminating scripts; history never replays an action. */
   async close(): Promise<void> {
     const generation = ++this.generation
-    this.updateBarrier?.reject(new Error('CONTENT_CLOSED'))
+    this.updateBarrier?.reject(new HarnessError('CONTENT_CLOSED', 'RICH_CONTENT_CLOSED'))
     this.updateBarrier = null
     this.refreshing = null
     if (this.timer !== null) { clearTimeout(this.timer); this.timer = null }

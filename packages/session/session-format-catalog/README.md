@@ -25,6 +25,8 @@ English | [中文](README.zh.md)
 <a id="use-this-package"></a>
 ## Use this package
 
+Registering a different message projection for an occupied event type fails with `SESSION_DUPLICATE_PROJECTION`.
+
 ### When to use it
 
 Import this library from persistence and test-support readers that need the complete first-party released-format inventory before any feature plugin mounts. Feature compositions do not register or reorder its entries.

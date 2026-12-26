@@ -1,5 +1,6 @@
 /** Pure first-party message interpreters for detached current-format replay, including browser readers. */
 
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import { imageOffloadProjection } from '@deepseek-ai/dsh-compaction-image-offload/projection'
 import type { SessionMessageProjection } from '@deepseek-ai/dsh-session'
 
@@ -17,7 +18,9 @@ export const currentSessionMessageProjections: readonly SessionMessageProjection
  */
 export function registerCurrentSessionMessageProjection(projection: SessionMessageProjection): () => void {
   const existing = definitions.find(item => item.type === projection.type)
-  if (existing !== undefined && existing !== projection) throw new Error(`current message projection "${projection.type}" is already registered`)
+  if (existing !== undefined && existing !== projection) {
+    throw new HarnessError(`current message projection "${projection.type}" is already registered`, 'SESSION_DUPLICATE_PROJECTION')
+  }
   if (existing === undefined) definitions.push(projection)
   registrations.set(projection, (registrations.get(projection) ?? 0) + 1)
   let disposed = false

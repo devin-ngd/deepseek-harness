@@ -9,7 +9,7 @@
 
 import z from '@deepseek-ai/schemastery'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
-import { EMPTY_RESPONSE_CODE, RETRY_CODE_CHOICES } from './error.ts'
+import { HarnessError, EMPTY_RESPONSE_CODE, RETRY_CODE_CHOICES } from './error.ts'
 import type { BuiltinLlmFailureCode } from './error.ts'
 
 const DEFAULT_MAX_RETRIES = 5
@@ -197,14 +197,17 @@ export function resolveRetryPolicy(
       const unboundedCodes = config.unboundedCodes
       if (unboundedCodes !== undefined && unboundedCodes.length > 0) {
         if (unboundedCodes.some(code => typeof code !== 'string' || code.length === 0)) {
-          throw new Error(`${path}.unboundedCodes must contain only non-empty strings`)
+          throw new HarnessError(`${path}.unboundedCodes must contain only non-empty strings`, 'INVALID_CONFIG')
         }
         if (new Set(unboundedCodes).size !== unboundedCodes.length) {
-          throw new Error(`${path}.unboundedCodes must not contain duplicates`)
+          throw new HarnessError(`${path}.unboundedCodes must not contain duplicates`, 'INVALID_CONFIG')
         }
         const outside = unboundedCodes.filter(code => !retryableCodes.includes(code))
         if (outside.length > 0) {
-          throw new Error(`${path}.unboundedCodes entries must also appear in retryableCodes: ${outside.map(code => JSON.stringify(code)).join(', ')}`)
+          throw new HarnessError(
+            `${path}.unboundedCodes entries must also appear in retryableCodes: ${outside.map(code => JSON.stringify(code)).join(', ')}`,
+            'INVALID_CONFIG',
+          )
         }
       }
       return Object.freeze({

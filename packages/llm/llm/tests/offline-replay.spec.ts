@@ -1,7 +1,8 @@
 /** Counted replay dispatch with zero live adapters, including failure and revocation. */
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { LlmAdapter, LlmRuntime, OfflineReplayCounter } from '../src/index.ts'
+import { LlmAdapter, LlmRuntime } from '../src/index.ts'
+import { OfflineReplayCounter } from '@deepseek-ai/dsh-llm/offline-replay'
 import type { ConfigureCall, GenerateOptions, StreamChunk } from '../src/index.ts'
 
 class LocalAdapter extends LlmAdapter {
@@ -40,7 +41,7 @@ describe('offline replay dispatch', () => {
       expect(llm.getOfflineReplayCounts()).toEqual({
         realCalls: 0, replay: [{ expectedCalls: 1, calls: 1, blockedCalls: 1, realCalls: 0 }],
       })
-    } finally { await ctx[Context.root].fiber.dispose() }
+    } finally { await ctx.fiber.dispose() }
   })
 
   it('requires replay from creation for root, title and subtask runtimes even after releasing an owner', async () => {
@@ -61,7 +62,7 @@ describe('offline replay dispatch', () => {
         expect(metadata).not.toHaveBeenCalled()
         expect(live.invoked).not.toHaveBeenCalled()
         expect(llm.getOfflineReplayCounts()).toEqual({ realCalls: 0, replay: [] })
-      } finally { await ctx[Context.root].fiber.dispose() }
+      } finally { await ctx.fiber.dispose() }
     }
   })
 
@@ -83,7 +84,7 @@ describe('offline replay dispatch', () => {
       expect(live.invoked).not.toHaveBeenCalled()
       expect(llm.getOfflineReplayCounts()).toEqual({ realCalls: 0,
         replay: [{ calls: 1, expectedCalls: 1, blockedCalls: 1, realCalls: 0 }] })
-    } finally { await ctx[Context.root].fiber.dispose() }
+    } finally { await ctx.fiber.dispose() }
   })
   it('admits the exact budget and refuses an extra call before middleware or a live adapter', async () => {
     const ctx = new Context()
@@ -107,7 +108,7 @@ describe('offline replay dispatch', () => {
       llm.assertZeroRealCalls()
       expect(counter.snapshot()).toEqual({ calls: 2, expectedCalls: 2, blockedCalls: 1, realCalls: 0 })
       expect(() => { counter.assertConsumed() }).toThrow('cleanly')
-    } finally { await ctx[Context.root].fiber.dispose() }
+    } finally { await ctx.fiber.dispose() }
   })
 
   it('fails on a missing counter, unknown route, wrong model and revoked registration', async () => {
@@ -130,7 +131,7 @@ describe('offline replay dispatch', () => {
       expect(local.invoked).not.toHaveBeenCalled()
       expect(live.invoked).not.toHaveBeenCalled()
       llm.assertZeroRealCalls()
-    } finally { await ctx[Context.root].fiber.dispose() }
+    } finally { await ctx.fiber.dispose() }
   })
 
   it('releases the offline requirement idempotently and detects earlier non-replay dispatch', async () => {
@@ -146,7 +147,7 @@ describe('offline replay dispatch', () => {
       expect(local.invoked).toHaveBeenCalledTimes(1)
       expect(() => { llm.assertZeroRealCalls() }).toThrow('real adapter dispatches')
       expect(llm.getOfflineReplayCounts()).toEqual({ realCalls: 1, replay: [] })
-    } finally { await ctx[Context.root].fiber.dispose() }
+    } finally { await ctx.fiber.dispose() }
   })
 })
 
@@ -154,9 +155,22 @@ describe('offline counter inputs', () => {
   it('rejects absent or duplicate routes and absent call budgets', () => {
     for (const budget of [0, -1, 1.2, NaN, Infinity]) expect(() => new OfflineReplayCounter([route], budget)).toThrow('positive')
     expect(() => new OfflineReplayCounter([], 1)).toThrow('non-empty')
+    expect(() => new OfflineReplayCounter([], 1)).toThrow(expect.objectContaining({ code: 'LLM_INVALID_REPLAY_ROUTE' }))
+    expect(() => new OfflineReplayCounter([route], 0)).toThrow(expect.objectContaining({ code: 'LLM_INVALID_REPLAY_BUDGET' }))
     expect(() => new OfflineReplayCounter([route, route], 1)).toThrow('unique')
     expect(() => new OfflineReplayCounter([{ ...route, provider: '' }], 1)).toThrow('explicit')
     expect(() => new OfflineReplayCounter([{ ...route, model: ' ' }], 1)).toThrow('explicit')
     expect(() => { new OfflineReplayCounter([route], 1).assertConsumed() }).toThrow('cleanly')
+  })
+
+  it('distinguishes an unavailable route, a refused dispatch and a failed completion check', () => {
+    const counter = new OfflineReplayCounter([route], 1)
+    expect(() => { counter.assertReady(route.provider, 'missing') })
+      .toThrow(expect.objectContaining({ code: 'LLM_REPLAY_ROUTE_UNAVAILABLE' }))
+    counter.enter(route.provider, route.model)
+    expect(() => { counter.enter(route.provider, route.model) })
+      .toThrow(expect.objectContaining({ code: 'LLM_REPLAY_DISPATCH_REFUSED' }))
+    expect(() => { counter.assertConsumed() }).toThrow(expect.objectContaining({ code: 'LLM_REPLAY_BUDGET_MISMATCH' }))
+    expect(counter.snapshot()).toEqual({ expectedCalls: 1, calls: 1, blockedCalls: 2, realCalls: 0 })
   })
 })

@@ -2,7 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import { SessionLogOffset, type SessionEvent } from '@deepseek-ai/dsh-session'
 import { authoredContent, authoredFences } from '../shared/authored.ts'
 import { richMarkerIds } from '../shared/validate.ts'
 
@@ -96,7 +96,7 @@ export function installFormatCheck(ctx: Context, maxAttempts: number, enabled: (
     if (!enabled(agent)) return
     signal.throwIfAborted()
     using observation = await ctx.sessionQuery.observeSession(agent.id, { signal, projectionMode: 'none' })
-    const { events } = observation
+    const events = await observation.data.readEvents(SessionLogOffset(0), SessionLogOffset(observation.cursor + 1))
     signal.throwIfAborted()
     const start = events.findLast(event => event.type === 'turn/start' && event.data.turn === turn)
     if (start === undefined) return

@@ -1,7 +1,7 @@
 /** Model-facing publication and explicit, causally correlated action settlement. */
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { defineTool } from '@deepseek-ai/dsh-tools'
+import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
 import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm/types'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -48,7 +48,9 @@ export interface RichToolOwner {
 
 function parsedValues(value: JsonValue | undefined, maxBytes: number): RichValues {
   const candidate = value ?? {}
-  if (!isRichValues(candidate) || !typedRichValuesValid(candidate) || Buffer.byteLength(JSON.stringify(candidate)) > maxBytes) throw new TypeError('values must contain bounded JSON and valid typed values')
+  if (!isRichValues(candidate) || !typedRichValuesValid(candidate) || Buffer.byteLength(JSON.stringify(candidate)) > maxBytes) {
+    throw new ToolArgsError(['values must contain bounded JSON and valid typed values'])
+  }
   return candidate
 }
 
@@ -76,7 +78,7 @@ export function installRichTools(ctx: Context, owner: RichToolOwner, maxValueByt
     } }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     async execute(args, exec) {
       exec.signal.throwIfAborted()
-      if (exec.agent === undefined) throw new Error('Rich source reading requires an owning Agent')
+      if (exec.agent === undefined) throw new ToolContextUnavailableError('Rich source reading requires an owning Agent')
       return owner.readSource(exec.agent.id, args)
     },
   })), 'rich-inline.read-tool')
@@ -100,7 +102,7 @@ export function installRichTools(ctx: Context, owner: RichToolOwner, maxValueByt
     },
     async execute(args, exec) {
       exec.signal.throwIfAborted()
-      if (exec.agent === undefined) throw new Error('Rich publication requires an owning Agent')
+      if (exec.agent === undefined) throw new ToolContextUnavailableError('Rich publication requires an owning Agent')
       return owner.publish(exec.agent.id, { ...args, blockId: args.blockId,
         values: args.values === undefined ? undefined : parsedValues(args.values, maxValueBytes) })
     },
@@ -124,7 +126,7 @@ export function installRichTools(ctx: Context, owner: RichToolOwner, maxValueByt
     },
     async execute(args, exec) {
       exec.signal.throwIfAborted()
-      if (exec.agent === undefined) throw new Error('Rich state update requires an owning Agent')
+      if (exec.agent === undefined) throw new ToolContextUnavailableError('Rich state update requires an owning Agent')
       return owner.updateData(exec.agent.id, { ...args, values: parsedValues(args.values, maxValueBytes) })
     },
   })), 'rich-inline.update-tool')
@@ -145,7 +147,7 @@ export function installRichTools(ctx: Context, owner: RichToolOwner, maxValueByt
     },
     async execute(args, exec) {
       exec.signal.throwIfAborted()
-      if (exec.agent === undefined) throw new Error('Rich completion requires an owning Agent')
+      if (exec.agent === undefined) throw new ToolContextUnavailableError('Rich completion requires an owning Agent')
       const values = parsedValues(args.values, maxValueBytes)
       await owner.prepareCompletion(exec.agent.id, args.actionId as RichActionId, exec.callId)
       return { actionId: args.actionId, state: args.state, values }
@@ -169,8 +171,11 @@ export function installRichTools(ctx: Context, owner: RichToolOwner, maxValueByt
     },
     async execute(args, exec) {
       exec.signal.throwIfAborted()
-      if (exec.agent === undefined) throw new Error('Rich progress requires an owning Agent')
-      if (!Number.isSafeInteger(args.done) || !Number.isSafeInteger(args.total) || args.done < 0 || args.total < 0 || args.done > args.total || args.label.length > 512) throw new TypeError('Invalid progress values')
+      if (exec.agent === undefined) throw new ToolContextUnavailableError('Rich progress requires an owning Agent')
+      if (!Number.isSafeInteger(args.done) || !Number.isSafeInteger(args.total)
+        || args.done < 0 || args.total < 0 || args.done > args.total || args.label.length > 512) {
+        throw new ToolArgsError(['Invalid progress values'])
+      }
       await owner.prepareCompletion(exec.agent.id, args.actionId as RichActionId, exec.callId)
       return args
     },

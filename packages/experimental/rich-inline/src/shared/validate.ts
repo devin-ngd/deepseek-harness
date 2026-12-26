@@ -193,7 +193,10 @@ export function richMarkerIds(text: string): readonly RichBlockId[] {
 export function canonicalRichJson(value: JsonValue): string {
   if (Array.isArray(value)) return `[${value.map(canonicalRichJson).join(',')}]`
   if (value !== null && typeof value === 'object') {
-    const entries = Object.entries(value).sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
+    const entries = Object.entries(value).sort(([left], [right]) => {
+      if (left < right) return -1
+      return left > right ? 1 : 0
+    })
     return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${canonicalRichJson(item)}`).join(',')}}`
   }
   return JSON.stringify(value)

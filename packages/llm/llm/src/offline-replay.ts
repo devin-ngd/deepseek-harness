@@ -1,5 +1,7 @@
 /** Process-local replay readiness and exact call budgets; no provider I/O. */
 
+import { HarnessError } from './error.ts'
+
 /** One explicitly scripted provider/model pair. */
 export interface OfflineReplayRoute {
   /** Exact provider id registered by the replay adapter. */
@@ -36,12 +38,18 @@ export class OfflineReplayCounter {
     private readonly expectedCalls: number,
     private readonly assertScriptConsumed?: () => void,
   ) {
-    if (!Number.isSafeInteger(expectedCalls) || expectedCalls < 1) throw new Error('offline replay requires a positive call budget')
+    if (!Number.isSafeInteger(expectedCalls) || expectedCalls < 1) {
+      throw new HarnessError('offline replay requires a positive call budget', 'LLM_INVALID_REPLAY_BUDGET')
+    }
     const keys = routes.map(({ provider, model }) => {
-      if (!provider.trim() || !model.trim()) throw new Error('offline replay requires explicit provider and model')
+      if (!provider.trim() || !model.trim()) {
+        throw new HarnessError('offline replay requires explicit provider and model', 'LLM_INVALID_REPLAY_ROUTE')
+      }
       return JSON.stringify([provider, model])
     })
-    if (keys.length === 0 || new Set(keys).size !== keys.length) throw new Error('offline replay routes must be non-empty and unique')
+    if (keys.length === 0 || new Set(keys).size !== keys.length) {
+      throw new HarnessError('offline replay routes must be non-empty and unique', 'LLM_INVALID_REPLAY_ROUTE')
+    }
     this.routes = new Set(keys)
   }
 
@@ -54,7 +62,7 @@ export class OfflineReplayCounter {
     this.assertRoute(provider, model)
     if (this.calls >= this.expectedCalls) {
       this.blockedCalls++
-      throw new Error('offline replay route is unavailable or its call budget is exhausted')
+      throw new HarnessError('offline replay route is unavailable or its call budget is exhausted', 'LLM_REPLAY_DISPATCH_REFUSED')
     }
   }
 
@@ -66,7 +74,7 @@ export class OfflineReplayCounter {
   assertRoute(provider: string, model: string): void {
     if (!this.routes.has(JSON.stringify([provider, model]))) {
       this.blockedCalls++
-      throw new Error('offline replay route is unavailable')
+      throw new HarnessError('offline replay route is unavailable', 'LLM_REPLAY_ROUTE_UNAVAILABLE')
     }
   }
 
@@ -90,7 +98,9 @@ export class OfflineReplayCounter {
 
   /** Reject incomplete consumption or any refused invocation at the owning test's completion. */
   assertConsumed(): void {
-    if (this.calls !== this.expectedCalls || this.blockedCalls !== 0) throw new Error('offline replay did not consume its exact call budget cleanly')
+    if (this.calls !== this.expectedCalls || this.blockedCalls !== 0) {
+      throw new HarnessError('offline replay did not consume its exact call budget cleanly', 'LLM_REPLAY_BUDGET_MISMATCH')
+    }
     this.assertScriptConsumed?.()
   }
 }

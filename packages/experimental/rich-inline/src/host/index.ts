@@ -1,4 +1,5 @@
 /** Durable RichInline Host: trusted mounts, draft CAS, action outbox, and explicit completion. */
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import { randomUUID, createHash } from 'node:crypto'
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
@@ -8,7 +9,7 @@ import type { FileAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type {} from '@deepseek-ai/dsh-client-file-upload'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
 import type {} from '@deepseek-ai/dsh-session-persistence'
-import type {} from '@deepseek-ai/dsh-session-query'
+import type { SessionObservation } from '@deepseek-ai/dsh-session-query'
 import type {} from '@deepseek-ai/dsh-tool-registry-ptc/types'
 import type {} from '@deepseek-ai/dsh-settings'
 import type {} from '@deepseek-ai/dsh-system-prompt'
@@ -16,7 +17,7 @@ import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type { SessionRequestId, PromptContentPart } from '@deepseek-ai/dsh-api-session-controller/types'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm/types'
 import type { SessionId, SessionEvent } from '@deepseek-ai/dsh-session/types'
-import type { Session } from '@deepseek-ai/dsh-session'
+import { SessionLogOffset, type Session } from '@deepseek-ai/dsh-session'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
@@ -91,6 +92,12 @@ export interface RichAuthoringPolicy {
 
 interface Mount { readonly scope: RichScope }
 
+type ObservedTurn = number | null | Promise<{ value: number | null } | { error: unknown }>
+
+function readObservedEvents(observation: SessionObservation) {
+  return observation.data.readEvents(SessionLogOffset(0), SessionLogOffset(observation.cursor + 1))
+}
+
 function hash(text: string): string { return createHash('sha256').update(text).digest('hex') }
 function bad(message: string): never { throw new RemoteError('gateway/bad-request', message, {}) }
 function size(value: object | string): number { return Buffer.byteLength(typeof value === 'string' ? value : JSON.stringify(value)) }
@@ -146,7 +153,7 @@ export class RichInline extends TypertRemoteService {
   constructor(ctx: Context, config: Config) {
     super(ctx, 'richInline', { namespace: 'richInline' })
     if (!Number.isSafeInteger(config.recoveryPageSize) || config.recoveryPageSize < 1) {
-      throw new Error('rich-inline: recoveryPageSize must be a positive safe integer')
+      throw new HarnessError('rich-inline: recoveryPageSize must be a positive safe integer', 'RICH_INVALID_CONFIG')
     }
     this.config = config
     this.domain = ctx.storage.domain.open(richLedgerSpec)
@@ -158,7 +165,7 @@ export class RichInline extends TypertRemoteService {
     installRichSourceOffload(ctx, config.sourceOffloadMinBytes,
       async (sessionId, signal) => {
         using observation = await ctx.sessionQuery.observeSession(sessionId, { signal, projectionMode: 'none' })
-        return observation.events
+        return await readObservedEvents(observation)
       }, agent => !isRichChild(agent))
     ctx.systemPrompt.section({ name: 'rich-inline:authoring', text: context => this.authoringEnabled(context.agent)
       ? RICH_AUTHORING_GUIDANCE + '\n\n' + RICH_APPEARANCE_GUIDANCE : '',
@@ -173,7 +180,7 @@ export class RichInline extends TypertRemoteService {
       prepareCompletion: (sessionId, actionId, callId) => this.prepareCompletion(sessionId, actionId, callId),
       readSource: async (sessionId, request) => {
         using observation = await ctx.sessionQuery.observeSession(sessionId, { projectionMode: 'none' })
-        return readRichSource(observation.events, request, config.sourceReadMaxChars)
+        return readRichSource(await readObservedEvents(observation), request, config.sourceReadMaxChars)
       },
       canRead: agent => !isRichChild(agent),
       canAuthor: agent => this.authoringEnabled(agent),
@@ -201,13 +208,15 @@ export class RichInline extends TypertRemoteService {
     this.turnProjection = await this.ctx.sessionProjections.register(richTurnProjection)
   }
 
-  private latestTurn(session: Session): number | null {
+  private latestTurn(session: Session): ObservedTurn {
     const state = this.turnProjection?.stateOf(session)
     if (state?.kind === 'none') return null
     if (state?.kind === 'turn') return state.value
-    // oxlint-disable-next-line typescript/no-deprecated -- Preserve synchronous reads for unprepared or malformed history.
-    const start = session.snapshotEvents().findLast(item => item.type === 'turn/start')
-    return start?.type === 'turn/start' ? start.data.turn : null
+    // Capture the range now. Resolve it inside the ledger queue to preserve event order.
+    return session.readEvents(SessionLogOffset(0), session.seq).then((events) => {
+      const start = events.findLast(item => item.type === 'turn/start')
+      return { value: start?.type === 'turn/start' ? start.data.turn : null }
+    }).catch((error: unknown) => ({ error }))
   }
 
   private authoringEnabled(agent?: Agent): boolean {
@@ -216,7 +225,9 @@ export class RichInline extends TypertRemoteService {
     const presets = this.config.activePresets.get()
     if (presets.length === 0) return true
     const registry = this.ctx.get('agentPresets')
-    if (registry === undefined) throw new Error('rich-inline: activePresets requires agent-preset-registry')
+    if (registry === undefined) {
+      throw new HarnessError('rich-inline: activePresets requires agent-preset-registry', 'RICH_PRESETS_UNAVAILABLE')
+    }
     const selected = agent === undefined ? undefined : registry.composedPreset(agent.ctx)
     return selected !== undefined && presets.includes(selected)
   }
@@ -238,7 +249,8 @@ export class RichInline extends TypertRemoteService {
   @Remote({ resources: { session: (sessionId: SessionId) => sessionId } })
   async taskUsage(sessionId: SessionId): Promise<RichTaskUsage> {
     using inspection = await this.ctx.sessionQuery.observeSession(sessionId, { projectionMode: 'none' })
-    return deriveRichTaskUsage([{ sessionId, events: inspection.events, inheritedEventCount: inspection.inheritedEventCount }])
+    const events = await readObservedEvents(inspection)
+    return deriveRichTaskUsage([{ sessionId, events, inheritedEventCount: inspection.inheritedEventCount }])
   }
 
   private track(task: Promise<void>): void {
@@ -309,7 +321,8 @@ export class RichInline extends TypertRemoteService {
   async mount(request: RichMountRequest): Promise<RichMountValue> {
     await this.startup
     using inspection = await this.ctx.sessionQuery.observeSession(request.sessionId, { projectionMode: 'none' })
-    const owner = inspection.events.find(event => event.type === 'assistant/message' && event.data.interrupted !== true
+    const events = await readObservedEvents(inspection)
+    const owner = events.find(event => event.type === 'assistant/message' && event.data.interrupted !== true
       && event.data.message.id === request.messageId)
     if (owner?.type !== 'assistant/message') bad('Block is not referenced by a settled assistant message')
     const texts = owner.data.message.content.flatMap(part => part.type === 'text' ? [part.text] : [])
@@ -321,7 +334,7 @@ export class RichInline extends TypertRemoteService {
     if (authored.length === 0) {
       const legacy = texts.find(text => legacyEligible(text) && authoredBlockId(request.messageId, 'legacy') === request.blockId)
       if (legacy !== undefined) {
-        if (explicitTextRequested(inspection.events.filter(event => event.seq < owner.seq))) bad('PLAIN_TEXT_REQUESTED')
+        if (explicitTextRequested(events.filter(event => event.seq < owner.seq))) bad('PLAIN_TEXT_REQUESTED')
         authored.push(legacyContent(legacy))
       }
     }
@@ -345,7 +358,9 @@ export class RichInline extends TypertRemoteService {
         await this.put(record)
       }
       if (block === undefined) {
-        const inherited = restoreForkBlock(inspection, request, this.config.maxContentBytes)
+        const inherited = restoreForkBlock({
+          header: inspection.header, inheritedEventCount: inspection.inheritedEventCount, events,
+        }, request, this.config.maxContentBytes)
         if (inherited !== null) {
           block = inherited
           record = { ...record, blocks: { ...record.blocks, [request.blockId]: inherited } }
@@ -861,10 +876,16 @@ export class RichInline extends TypertRemoteService {
     })
   }
 
-  private async observe(sessionId: SessionId, event: SessionEvent, turn: number | null): Promise<void> {
+  private async observe(sessionId: SessionId, event: SessionEvent, observed: ObservedTurn): Promise<void> {
     const table = (await this.domain).table('sessions')
     if (table.get(sessionId) === undefined || this.closed) return
     await this.serial(sessionId, async (record) => {
+      const result = await observed
+      let turn: number | null
+      if (result !== null && typeof result === 'object') {
+        if ('error' in result) throw result.error
+        turn = result.value
+      } else turn = result
       let next = record
       if (event.type === 'user/message' && event.data.source.kind === 'user' && 'rpcId' in event.data.source) {
         const rpcId = event.data.source.rpcId
@@ -942,7 +963,7 @@ export class RichInline extends TypertRemoteService {
       })
       if (inspection === undefined) continue
       let turn: number | null = null
-      for (const event of inspection.events) {
+      for (const event of await readObservedEvents(inspection)) {
         if (event.type === 'turn/start') turn = event.data.turn
         await this.observe(sessionId, event, turn)
       }

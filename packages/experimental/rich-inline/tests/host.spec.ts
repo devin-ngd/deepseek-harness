@@ -20,7 +20,7 @@ import { createAssistantMessage, createToolResultMessage, createUserMessage, Too
 import Storage from '@deepseek-ai/dsh-storage'
 import * as StorageDomain from '@deepseek-ai/dsh-storage-domain'
 import * as StorageJson from '@deepseek-ai/dsh-storage-json'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
 import TypertGateway from '@deepseek-ai/dsh-api-gateway'
 import RemoteAccess from '@deepseek-ai/dsh-api-remote-access'
@@ -129,8 +129,10 @@ async function harness(root?: string, seed: readonly SessionEvent[] = [], config
   })
   ctx.provide('sessionController', { resolveAgent: resolved, prompt } as never)
   ctx.provide('sessionQuery', {
-    observeSession: async (): Promise<Pick<SessionObservation, 'header' | 'events' | 'inheritedEventCount' | typeof Symbol.dispose>> => ({
-      header: session.header, events: session.snapshotEvents(), inheritedEventCount: session.inheritedEventCount, [Symbol.dispose]() {},
+    observeSession: async (): Promise<Pick<SessionObservation, 'header' | 'events' | 'data' | 'cursor' | 'inheritedEventCount' | typeof Symbol.dispose>> => ({
+      header: session.header, events: session.snapshotEvents(), data: session.readonlyView(),
+      cursor: session.seq === 0 ? -1 : SessionSeq(session.seq - 1),
+      inheritedEventCount: session.inheritedEventCount, [Symbol.dispose]() {},
     }),
   } as never)
   const flush = vi.fn(async () => {})
@@ -418,7 +420,10 @@ describe('code-only assistant messages', () => {
   it.each(['invalid', 'duplicate', 'interrupted'])('refuses %s publication without creating authority', async (kind) => {
     const h = await harness()
     const fence = `\`\`\`rich-html\n${JSON.stringify(code)}\n\`\`\``
-    const text = kind === 'invalid' ? fence.replace('"news"', '"../bad"') : kind === 'duplicate' ? `${fence}\n${fence}` : fence
+    const text = (() => {
+      if (kind === 'invalid') return fence.replace('"news"', '"../bad"')
+      return kind === 'duplicate' ? `${fence}\n${fence}` : fence
+    })()
     const message = createAssistantMessage({ content: [{ type: 'text', text }], source: { provider: 'unit', model: 'unit' } })
     h.session.append('assistant/message', { turn: 1, step: 1, message, stream: [],
       ...(kind === 'interrupted' ? { interrupted: true as const } : {}) }, { surfaceOp: 'append' })
@@ -900,14 +905,15 @@ describe('RichInline Host', () => {
     })
   })
   it('reads existing turns from Session Data when hot-loaded without paging the full log', async () => {
+    let readPages: MockInstance | undefined
     const h = await harness(undefined, [], {}, {
       beforeRichMount(_ctx, session) {
         session.append('turn/start', { turn: 12 })
-        vi.spyOn(session, 'readHistoryPages').mockImplementation(() => { throw new Error('redundant history read') })
+        readPages = vi.spyOn(session, 'readHistoryPages').mockImplementation(() => { throw new Error('redundant history read') })
       },
     })
     h.session.append('turn/end', { turn: 12, reason: { kind: 'completed' } })
-    expect(h.session.readHistoryPages).not.toHaveBeenCalled()
+    expect(readPages).not.toHaveBeenCalled()
   })
   it('captures the correct turn when its event listener precedes projection drive', async () => {
     const h = await harness()
@@ -937,7 +943,7 @@ describe('RichInline Host', () => {
       expect((await h.host.status({ sessionId: m.snapshot.scope.sessionId, mountId: m.mountId, actionId: request.actionId })).state).toBe('outcome_unknown')
     })
   })
-  it('keeps a restored non-JSON Session on the synchronous compatibility path', async () => {
+  it('captures the observed range for a restored non-JSON Session without reading healthy history', async () => {
     let restored: Session | undefined
     let detach: (() => void) | undefined
     const h = await harness(undefined, [], {}, {
@@ -953,10 +959,11 @@ describe('RichInline Host', () => {
     })
     try {
       if (restored === undefined) throw new Error('missing restored Session')
-      const snapshot = vi.spyOn(restored, 'snapshotEvents')
+      const snapshot = vi.spyOn(restored, 'readEvents')
       restored.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
       expect(snapshot).toHaveBeenCalled()
-      const live = vi.spyOn(h.session, 'snapshotEvents')
+      expect(snapshot).toHaveBeenCalledWith(0, restored.seq)
+      const live = vi.spyOn(h.session, 'readEvents')
       h.session.append('turn/start', { turn: 2 })
       live.mockClear()
       h.session.append('turn/end', { turn: 2, reason: { kind: 'completed' } })
@@ -1096,6 +1103,7 @@ describe('RichInline Host', () => {
     const source = JSON.parse(await readFile(ledgerPath, 'utf8')) as { tables: { sessions: Record<string, RichSessionRecord> } }
     const historyError = new SessionQueryError('Invalid stored turn', 'SESSION_QUERY_CORRUPT_SESSION')
     let historyReadable = false
+    let observeSession: MockInstance | undefined
     const reopened = await harness(h.dir, [], {}, {
       sessionId: SessionId('session-rich-healthy'),
       beforeRichMount(ctx) {
@@ -1104,7 +1112,7 @@ describe('RichInline Host', () => {
           source: 'prepared', data: h.session.readonlyView(), header: h.session.header, events, cursor: events.at(-1)?.seq ?? -1,
           inheritedEventCount: h.session.inheritedEventCount, retain: () => observation, [Symbol.dispose]() {},
         }
-        vi.spyOn(ctx.sessionQuery, 'observeSession').mockImplementation((sessionId, options) => {
+        observeSession = vi.spyOn(ctx.sessionQuery, 'observeSession').mockImplementation((sessionId, options) => {
           if (sessionId !== h.session.id) return query(sessionId, options)
           if (!historyReadable) return Promise.reject(historyError)
           return Promise.resolve(observation)
@@ -1115,7 +1123,7 @@ describe('RichInline Host', () => {
     expect(healthy.snapshot.manifest.fallbackText).toBe('Arbitrary form fallback')
     expect(reopened.resolved).not.toHaveBeenCalledWith(h.session.id)
     expect(reopened.prompts).toEqual([])
-    expect(reopened.ctx.sessionQuery.observeSession).toHaveBeenCalledTimes(phase === 'settled' ? 1 : 2)
+    expect(observeSession).toHaveBeenCalledTimes(phase === 'settled' ? 1 : 2)
     if (phase === 'pending') {
       historyReadable = true
       await expect(reopened.host.mount(mounted.snapshot.scope)).rejects.toBe(historyError)

@@ -65,18 +65,19 @@ function localDelay(config: ResolvedRetryPolicy, retry: number, random: () => nu
 }
 
 function retryPolicyKey(policy: ResolvedRetryPolicy): string {
-  return policy.mode === 'always'
-    ? JSON.stringify([policy.mode, policy.initialDelayMs, policy.maxDelayMs, policy.jitterRatio])
-    : JSON.stringify([
-      policy.mode,
-      policy.maxRetries,
-      [...policy.retryableCodes].sort(),
-      policy.initialDelayMs,
-      policy.maxDelayMs,
-      policy.jitterRatio,
-      // Absent while unconfigured so existing durable keys keep their bytes.
-      ...(policy.unboundedCodes === undefined ? [] : [[...policy.unboundedCodes].sort()]),
-    ])
+  if (policy.mode === 'always') {
+    return JSON.stringify([policy.mode, policy.initialDelayMs, policy.maxDelayMs, policy.jitterRatio])
+  }
+  return JSON.stringify([
+    policy.mode,
+    policy.maxRetries,
+    [...policy.retryableCodes].sort(),
+    policy.initialDelayMs,
+    policy.maxDelayMs,
+    policy.jitterRatio,
+    // Absent while unconfigured so existing durable keys keep their bytes.
+    ...(policy.unboundedCodes === undefined ? [] : [[...policy.unboundedCodes].sort()]),
+  ])
 }
 
 function retryStateKey(provider: string, policyKey: string): string {

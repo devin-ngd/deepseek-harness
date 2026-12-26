@@ -24,6 +24,8 @@ kind: "package-bundle"
 <a id="use-this-package"></a>
 ## 使用本包
 
+Host 挂载内容块或恢复操作时只读取到本次观察的 Session 游标。富内容工具对无效输入返回 `INVALID_ARGS`，缺少所属 Agent 时返回 `TOOL_CONTEXT_UNAVAILABLE`。
+
 ### 安装到配置
 
 本工作树包含必要的聊天插槽和桌面容器改动。用 `pnpm run dev:desktop` 构建并启动，之后可用 `pnpm run start:desktop` 启动已有构建。在 **Plugins → Add plugin** 输入本地 `.tgz` 绝对路径，完成安装并启用 **@deepseek-ai/dsh-rich-inline**。停用开关移除配置层并停止新的富交互，已保存的会话数据保留。本包尚未发布，不要按包名从公共 registry 安装。
@@ -221,7 +223,7 @@ pnpm exec vitest run --config vitest.web.config.ts apps/web/tests/rich-inline.e2
 
 <a id="usage-source"></a>
 
-可信接口 `richInline.taskUsage(sessionId)` 读取 Session，不唤醒 Agent。`deriveRichTaskUsage(inspections)` 合并任务涉及的 Session，按 Session ID 和结算序号去重；分支继承事件仍归原 Session 计费。Assistant 消息的 usage 优先于内嵌流，否则取最后一个 usage chunk，包括失败或取消的尝试。未缓存输入、缓存读取、缓存写入、输出和 reasoning 分别返回已报告小计及缺失次数。Reasoning 属于输出的子集。缺失的价格、总 token 和质量评分保持未知，接口不估算这些字段。
+可信接口 `richInline.taskUsage(sessionId)` 读取 Session，不唤醒 Agent。`deriveRichTaskUsage(inspections)`（从 `@deepseek-ai/dsh-rich-inline/usage` 导入） 合并任务涉及的 Session，按 Session ID 和结算序号去重；分支继承事件仍归原 Session 计费。Assistant 消息的 usage 优先于内嵌流，否则取最后一个 usage chunk，包括失败或取消的尝试。未缓存输入、缓存读取、缓存写入、输出和 reasoning 分别返回已报告小计及缺失次数。Reasoning 属于输出的子集。缺失的价格、总 token 和质量评分保持未知，接口不估算这些字段。
 
 在后续步骤获准进入前，至少包含 `sourceOffloadMinBytes` 字节（默认 4096）的完整已结算 `rich-html` 源码会记录持久的 `rich-inline/source-offload` 决策。超过该限制的成功 `rich_inline_publish` 和 `rich_inline_update` 调用，在匹配到成功结果后记录 `rich-inline/tool-offload` 决策。仅模型请求中的消息替换为短引用；完整源码、原始工具参数和审计流保持原样，供原生显示、挂载恢复、历史和分支使用。中断消息、重复 key、adapter replay state、失败或未结算调用保留原始模型输入。
 

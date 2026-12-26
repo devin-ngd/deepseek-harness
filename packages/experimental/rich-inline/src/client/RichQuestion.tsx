@@ -156,7 +156,10 @@ export function RichQuestion(props: RichQuestionProps) {
     data-rich-theme={style === undefined ? undefined : appearance.theme} aria-busy={busy}>
     <header className={css.header}>
       <h2 className={css.panelTitle}>{t(review === undefined ? 'questionTitle' : 'questionPlanTitle')}</h2>
-      <span className={css.status}>{readOnly ? t('questionRecorded') : busy ? t('questionSending') : t('questionWaiting')}</span>
+      <span className={css.status}>{(() => {
+        if (readOnly) return t('questionRecorded')
+        return busy ? t('questionSending') : t('questionWaiting')
+      })()}</span>
     </header>
     <form ref={form} onSubmit={(event) => { event.preventDefault(); submit() }}
       onFocus={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) pending.holdFocus() }}
@@ -195,8 +198,13 @@ export function RichQuestion(props: RichQuestionProps) {
             return <label key={option.label} className={css.option}>
               <input type={question.multiSelect ? 'checkbox' : 'radio'} name={`${pending.key}-${question.id}`}
                 checked={checked} onChange={() => { updateAnswer(index, current => ({ ...current,
-                  selected: question.multiSelect ? current.selected.includes(option.label)
-                    ? current.selected.filter(value => value !== option.label) : [...current.selected, option.label] : [option.label],
+                  selected: (() => {
+                    if (question.multiSelect) {
+                      return current.selected.includes(option.label)
+                        ? current.selected.filter(value => value !== option.label) : [...current.selected, option.label]
+                    }
+                    return [option.label]
+                  })(),
                   custom: question.multiSelect ? current.custom : '', skipped: false })) }} />
               {copy}
             </label>

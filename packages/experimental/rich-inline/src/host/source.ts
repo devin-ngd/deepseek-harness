@@ -1,4 +1,6 @@
 /** Durable model-request offload; original authored messages remain the immutable source store. */
+import { ToolArgsError } from '@deepseek-ai/dsh-tools'
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import type { Context } from '@deepseek-ai/cordis'
@@ -54,7 +56,7 @@ function reference(message: AssistantMessage, partIndex: number, start: number, 
 }
 function selected(event: SessionEvent | undefined, target: RichSourceTarget): AuthoredContent {
   if (event?.type !== 'assistant/message' || event.data.interrupted === true || event.data.message.source.replayState !== undefined) {
-    throw new Error('rich-inline/source-offload: target is not an eligible settled Assistant message')
+    throw new HarnessError('rich-inline/source-offload: target is not an eligible settled Assistant message', 'RICH_INELIGIBLE_SOURCE')
   }
   const part = event.data.message.content[target.partIndex]
   const fence = part?.type === 'text' ? authoredFences(part.text).find(item => item.start === target.start && item.end === target.end) : undefined
@@ -62,11 +64,13 @@ function selected(event: SessionEvent | undefined, target: RichSourceTarget): Au
   if (fence === undefined || code === null || hash(fence.source) !== target.sourceHash
     || reference(event.data.message, target.partIndex, target.start, target.sourceHash) !== target.sourceRef
     || authoredBlockId(event.data.message.id, code.key) !== target.blockId) {
-    throw new Error('rich-inline/source-offload: source position, hash or block identity mismatch')
+    throw new HarnessError('rich-inline/source-offload: source position, hash or block identity mismatch', 'RICH_SOURCE_MISMATCH')
   }
   const matchingKeys = event.data.message.content.flatMap(item => item.type === 'text'
     ? authoredFences(item.text).filter(candidate => authoredContent(candidate.source)?.key === code.key) : [])
-  if (matchingKeys.length !== 1) throw new Error('rich-inline/source-offload: duplicate authored block key')
+  if (matchingKeys.length !== 1) {
+    throw new HarnessError('rich-inline/source-offload: duplicate authored block key', 'RICH_DUPLICATE_BLOCK')
+  }
   return code
 }
 /** Pure validation preserves identities and other projections; originals never acquire placeholders. */
@@ -78,17 +82,24 @@ export const richSourceProjection: SessionMessageProjection<'rich-inline/source-
     const seen = new Set<string>()
     for (const target of [...targets].sort((a, b) => b.start - a.start)) {
       const key = `${target.seq}:${target.partIndex}:${target.start}`
-      if (seen.has(key) || !context.nodes.includes(target.seq)) throw new Error('rich-inline/source-offload: duplicate or absent surface target')
+      if (seen.has(key) || !context.nodes.includes(target.seq)) {
+        throw new HarnessError('rich-inline/source-offload: duplicate or absent surface target', 'RICH_INVALID_SURFACE_TARGET')
+      }
       seen.add(key)
       const original = context.events[target.seq - context.baseSeq]
       selected(original, target)
-      if (original?.type !== 'assistant/message') throw new Error('rich-inline/source-offload: missing original message')
+      if (original?.type !== 'assistant/message') {
+        throw new HarnessError('rich-inline/source-offload: missing original message', 'RICH_SOURCE_MISSING')
+      }
       const message = changed.get(target.seq) ?? context.messages.get(target.seq) ?? original.data.message
       const part = message.content[target.partIndex]
       const originalPart = original.data.message.content[target.partIndex]
       if (message.role !== 'assistant' || part?.type !== 'text' || originalPart?.type !== 'text'
         || part.text.slice(target.start, target.end) !== originalPart.text.slice(target.start, target.end)) {
-        throw new Error('rich-inline/source-offload: another projection changed the selected occurrence')
+        throw new HarnessError(
+          'rich-inline/source-offload: another projection changed the selected occurrence',
+          'RICH_PROJECTION_CONFLICT',
+        )
       }
       const text = `${part.text.slice(0, target.start)}[Rich artifact ${target.blockId}; render revision 1; data revision 1; sourceRef ${target.sourceRef}. Read source or values with rich_inline_read.]${part.text.slice(target.end)}`
       changed.set(target.seq, { ...message, content: message.content.map((item, position) => position === target.partIndex ? { type: 'text', text } : item) })
@@ -159,19 +170,21 @@ export interface RichSourceValue {
 export function readRichSource(events: readonly SessionEvent[], request: RichSourceRead, maxChars: number): RichSourceValue {
   if (!['html', 'css', 'js', 'fallbackText', 'values'].includes(request.field)
     || !Number.isSafeInteger(request.offset) || request.offset < 0 || !Number.isSafeInteger(request.length)
-    || request.length < 1 || request.length > maxChars) throw new Error('rich_inline_read: invalid field or range')
+    || request.length < 1 || request.length > maxChars) throw new ToolArgsError(['rich_inline_read: invalid field or range'])
   const targets = events.flatMap(event => event.type === 'rich-inline/source-offload' ? decisionSchema.parse(event.data).targets : [])
   const target = targets.find(item => item.sourceRef === request.sourceRef)
   const toolSource = target === undefined ? readRichToolSource(events, request.sourceRef, request.field) : undefined
-  if (target === undefined && toolSource === undefined) throw new Error('rich_inline_read: source reference is not declared in this Session')
+  if (target === undefined && toolSource === undefined) {
+    throw new HarnessError('rich_inline_read: source reference is not declared in this Session', 'RICH_SOURCE_UNDECLARED')
+  }
   const code = target === undefined ? undefined : selected(events.find(event => event.seq === target.seq), target)
   const source = toolSource?.text ?? (request.field === 'values' ? JSON.stringify(code?.values ?? {}) : code?.[request.field as 'html' | 'css' | 'js' | 'fallbackText'])
-  if (source === undefined) throw new Error('rich_inline_read: missing source field')
-  if (request.offset > source.length) throw new Error('rich_inline_read: offset exceeds source length')
+  if (source === undefined) throw new HarnessError('rich_inline_read: missing source field', 'RICH_SOURCE_FIELD_MISSING')
+  if (request.offset > source.length) throw new ToolArgsError(['rich_inline_read: offset exceeds source length'])
   const text = source.slice(request.offset, request.offset + request.length)
   const end = request.offset + text.length
   const sourceHash = target?.sourceHash ?? toolSource?.sourceHash
-  if (sourceHash === undefined) throw new Error('rich_inline_read: missing source hash')
+  if (sourceHash === undefined) throw new HarnessError('rich_inline_read: missing source hash', 'RICH_SOURCE_HASH_MISSING')
   return { sourceRef: brandString<RichSourceRef>(request.sourceRef), sourceHash, field: request.field, offset: request.offset,
     totalChars: source.length, text, nextOffset: end < source.length ? end : null }
 }

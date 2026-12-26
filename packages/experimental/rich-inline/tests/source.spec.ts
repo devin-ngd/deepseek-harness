@@ -141,6 +141,7 @@ describe('authored source offload', () => {
     expect(value).toMatchObject({ text: code.html.slice(2, 12), nextOffset: 12, totalChars: code.html.length })
     expect(readRichSource(f.session.snapshotEvents(), { ...request, field: 'values', offset: 0 }, 10).text).toBe(JSON.stringify(code.values).slice(0, 10))
     expect(() => readRichSource([], request, 10)).toThrow(/not declared/u)
+    expect(() => readRichSource([], request, 10)).toThrow(expect.objectContaining({ code: 'RICH_SOURCE_UNDECLARED' }))
     for (const invalid of [{ field: 'draft' }, { offset: -1 }, { offset: code.html.length + 1 }, { length: 11 }, { length: 0 }]) {
       expect(() => readRichSource(f.session.snapshotEvents(), { ...request, ...invalid }, 10)).toThrow()
     }

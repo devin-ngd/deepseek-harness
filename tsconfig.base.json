@@ -44,6 +44,7 @@
       "@deepseek-ai/dsh-safe-external-research": ["./packages/experimental/safe-external-research/src/index.ts"],
       "@deepseek-ai/dsh-rich-inline": ["./packages/experimental/rich-inline/src/index.ts"],
       "@deepseek-ai/dsh-rich-inline/client": ["./packages/experimental/rich-inline/src/client/index.ts"],
+      "@deepseek-ai/dsh-rich-inline/usage": ["./packages/experimental/rich-inline/src/shared/usage.ts"],
       "@deepseek-ai/dsh-rich-inline/types": ["./packages/experimental/rich-inline/src/shared/types.ts"],
       "@deepseek-ai/dsh-rich-inline/validate": ["./packages/experimental/rich-inline/src/shared/validate.ts"],
       // The persisted data implementation classes live behind the package's ./src/* export; tests import them without widening the plugin root.
@@ -278,6 +279,7 @@
       "@deepseek-ai/dsh-command-feedback/types": ["./packages/feedback/command-feedback/src/types.ts"],
       "@deepseek-ai/dsh-goal/types": ["./packages/goal/goal/src/types.ts"],
       "@deepseek-ai/dsh-goal/client": ["./packages/goal/goal/src/client.ts"],
+      "@deepseek-ai/dsh-llm/offline-replay": ["./packages/llm/llm/src/offline-replay.ts"],
       "@deepseek-ai/dsh-llm/types": ["./packages/llm/llm/src/types.ts"],
       "@deepseek-ai/dsh-llm/assistant-stream": ["./packages/llm/llm/src/assistant-stream.ts"],
       "@deepseek-ai/dsh-deepseek-llm-api-extensions/types": ["./packages/llm/deepseek-llm-api-extensions/src/types.ts"],

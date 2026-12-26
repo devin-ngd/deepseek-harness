@@ -46,7 +46,7 @@ import type { FileAttachmentRef, ImageAttachmentRef, ImageRequestTarget } from '
 export * from './attribution.ts'
 export * from './brand.ts'
 export * from './error.ts'
-export * from './offline-replay.ts'
+export type * from './offline-replay.ts'
 export type * from './types.ts'
 export * from './content.ts'
 export * from './assistant-stream.ts'
@@ -1223,9 +1223,10 @@ export class LlmRuntime extends TypertRemoteService {
         let item: { done: true } | { done: false; value: StreamChunk }
         try {
           const next = await iterator.next()
-          item = next.done
-            ? { done: true }
-            : { done: false, value: localPolicy === undefined ? next.value : localChunk(next.value, localPolicy) }
+          item = (() => {
+            if (next.done) return { done: true }
+            return { done: false, value: localPolicy === undefined ? next.value : localChunk(next.value, localPolicy) }
+          })()
         } catch (error: unknown) {
           completed = true
           yield adapterFailureChunk(error, options.signal, localPolicy)

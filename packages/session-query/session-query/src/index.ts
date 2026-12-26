@@ -15,7 +15,7 @@ import {
 } from '@deepseek-ai/dsh-session'
 import { validateSessionLog } from '@deepseek-ai/dsh-session-store'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
-import { foldSessionTitle, registerTitleSnapshotReader } from '@deepseek-ai/dsh-session-title'
+import { foldSessionTitle, SessionTitleService } from '@deepseek-ai/dsh-session-title'
 import type { SessionTitleSnapshot } from '@deepseek-ai/dsh-session-title'
 import type {
   SessionEventResultFilter,
@@ -141,7 +141,7 @@ export abstract class SessionQueryEngine extends Service {
   /** Register the Session-list metadata projection for this service's lifetime. */
   protected async [Service.init](): Promise<void> {
     this._listMetadata = await this.ctx.sessionProjections.register(sessionListMetadataDefinition)
-    this._readTitle = await registerTitleSnapshotReader(this.ctx)
+    this._readTitle = await SessionTitleService.registerTitleSnapshotReader(this.ctx)
   }
 
   /**

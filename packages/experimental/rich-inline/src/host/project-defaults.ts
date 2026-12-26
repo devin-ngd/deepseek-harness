@@ -1,4 +1,5 @@
 /** Exact project defaults applied before a fresh blank Session starts, without changing resumed histories. */
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import { realpathSync } from 'node:fs'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -21,7 +22,9 @@ export function installProjectDefaults(ctx: Context, defaults: readonly { readon
   const projects = new Map<string, string>()
   for (const item of defaults) {
     const path = realpathSync(item.path)
-    if (projects.has(path)) throw new Error(`rich-inline: duplicate project default for ${path}`)
+    if (projects.has(path)) {
+      throw new HarnessError(`rich-inline: duplicate project default for ${path}`, 'RICH_DUPLICATE_PROJECT_DEFAULT')
+    }
     projects.set(path, item.preset)
   }
   if (projects.size === 0) return
@@ -31,7 +34,9 @@ export function installProjectDefaults(ctx: Context, defaults: readonly { readon
     if (preset === undefined) return
     const registry = ctx.get('agentPresets')
     const agents = ctx.get('agents')
-    if (registry === undefined || agents === undefined) throw new Error('rich-inline: projectDefaults requires agent preset and registry services')
+    if (registry === undefined || agents === undefined) {
+      throw new HarnessError('rich-inline: projectDefaults requires agent preset and registry services', 'RICH_PRESETS_UNAVAILABLE')
+    }
     const boundary = agents.turnBoundaryOf(agent.session)
     if (boundary.lastTurn > 0 || boundary.openTurnStartSeq !== null) return
     if (registry.composedPreset(agent.ctx) !== registry.defaultId) return

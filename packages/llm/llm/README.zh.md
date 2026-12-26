@@ -25,6 +25,8 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+离线回放分别报告未知路由（`LLM_REPLAY_ROUTE_UNAVAILABLE`）、预算耗尽（`LLM_REPLAY_DISPATCH_REFUSED`）和最终计数不符（`LLM_REPLAY_BUDGET_MISMATCH`）。`unboundedCodes` 条目无效时，策略解析会报 `INVALID_CONFIG`。
+
 `PreparedLlmCall.stream()` 在流中间件之后、发送之前读取可选提醒。只有适配器接收额外消息与 `requestLocal` 标记。失败保留分类和重试时间，移除提供方错误正文。成功的模型输出仍可能引用提醒。
 
 `listModels` 描述目录驱动界面提供的模型。核心解析与流式调用仍可接受未列出的 ID。GUI 的模型选择与提交要求模型出现在目录中，`isModelInCatalog(provider, model)` 判断这一点；供 GUI 使用的适配器必须实现 `listModels`，公布其可用模型。基类实现返回空列表，因此不向 GUI 提供模型。条目可选的 `badge` 包含选择器文字（单一文字，或以小写语言 id 为键且包含 `en` 的译文）和 `neutral`、`info`、`success` 或 `warning` 语调；`resolveModelInfo` 不返回它，模型请求也不携带它。 提供方在公布的目录变化时发出 `llm/models-updated(provider)`；客户端重新加载完整目录，省略的角标也随之清除。
@@ -102,7 +104,7 @@ const configure = (maxTokens: number): ConfigureCall =>
 
 ### 有限离线回放
 
-专用快照进程在加载 profile 前设置 `DSH_SNAPSHOT_REPLAY_ONLY=1`。该进程中创建的每个 LLM 实例，包含标题和子任务实例，在整个生命周期内都要求适配器提供覆盖确切 provider/model 对的 `OfflineReplayCounter`。其他测试拥有方调用 `requireOfflineReplay()`，并在其工作达到静止状态后释放返回的 disposer。运行时在 stream waterfall 前消耗有限调用预算，并拒绝不存在的路由、已撤销的适配器及超额调用。`getOfflineReplayCounts()` 返回实际观测的非回放派发次数及各个已注册回放预算；`assertZeroRealCalls()` 拒绝同一运行时此前发生的非回放派发。`assertOfflineReplayConsumed()` 还要求所有已注册计数器完整消耗确切预算，且没有被拒绝的调用。[回放插件](../../test-support/llm-replay/README.zh.md) 根据已校验的本地脚本提供这些计数器。
+专用快照进程在加载 profile 前设置 `DSH_SNAPSHOT_REPLAY_ONLY=1`。该进程中创建的每个 LLM 实例，包含标题和子任务实例，在整个生命周期内都要求适配器提供覆盖确切 provider/model 对的 `OfflineReplayCounter`（从 `@deepseek-ai/dsh-llm/offline-replay` 导入）。其他测试拥有方调用 `requireOfflineReplay()`，并在其工作达到静止状态后释放返回的 disposer。运行时在 stream waterfall 前消耗有限调用预算，并拒绝不存在的路由、已撤销的适配器及超额调用。`getOfflineReplayCounts()` 返回实际观测的非回放派发次数及各个已注册回放预算；`assertZeroRealCalls()` 拒绝同一运行时此前发生的非回放派发。`assertOfflineReplayConsumed()` 还要求所有已注册计数器完整消耗确切预算，且没有被拒绝的调用。[回放插件](../../test-support/llm-replay/README.zh.md) 根据已校验的本地脚本提供这些计数器。
 
 这些检查覆盖已注册适配器的派发，不限制任意插件的 I/O；离线测试组合还必须禁用事件上传及其他联网插件。
 
