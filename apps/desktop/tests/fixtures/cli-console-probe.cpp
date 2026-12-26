@@ -39,6 +39,7 @@ int wmain(int count, wchar_t** args) {
   DWORD code = 0;
   const bool completed = signalled && WaitForSingleObject(child.hProcess, 15000) == WAIT_OBJECT_0
     && GetExitCodeProcess(child.hProcess, &code);
+  if (!completed) GetExitCodeProcess(child.hProcess, &code);
   if (!completed) { TerminateProcess(child.hProcess, 1); WaitForSingleObject(child.hProcess, INFINITE); }
   FreeConsole();
   FILE* report = nullptr;

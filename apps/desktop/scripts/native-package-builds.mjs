@@ -4,6 +4,7 @@
  * `DSH_NODE_API_HEADERS` naming the root of Desktop's `node-api-headers` package (`include/` headers, `def/` Windows
  * symbol lists); and the check that a binary's object header matches the packaged operating system and CPU.
  */
+import { existsSync, readFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
@@ -90,7 +91,27 @@ function toolchainEnvironment(arch, environment) {
   const programFiles = Object.entries(environment).find(([name]) => name.toLowerCase() === 'programfiles(x86)')?.[1]
   const located = programFiles === undefined ? undefined : spawnSync(join(programFiles, 'Microsoft Visual Studio', 'Installer', 'vswhere.exe'),
     ['-latest', '-products', '*', '-requires', component, '-property', 'installationPath'], { encoding: 'utf8', env: environment, windowsHide: true })
-  const installation = located?.status === 0 ? located.stdout.trim() : ''
+  let installation = located?.status === 0 ? located.stdout.trim() : ''
+  // An intact local toolset can outlive its installer catalog.
+  if (installation === '') {
+    const entries = Object.entries(environment)
+    const root = entries.find(([key]) => key.toLowerCase() === 'programw6432')?.[1]
+      ?? entries.find(([key]) => key.toLowerCase() === 'programfiles')?.[1]
+    if (root !== undefined) {
+      for (const edition of ['Enterprise', 'Professional', 'Community', 'BuildTools']) {
+        const candidate = join(root, 'Microsoft Visual Studio', '2022', edition, 'VC')
+        const build = join(candidate, 'Auxiliary', 'Build')
+        const version = join(build, 'Microsoft.VCToolsVersion.default.txt')
+        if (!existsSync(version) || !existsSync(join(build, 'vcvarsall.bat'))) continue
+        const tools = readFileSync(version, 'utf8').trim()
+        const compiler = join(candidate, 'Tools', 'MSVC', tools, 'bin', 'Host' + process.arch, arch, 'cl.exe')
+        if (existsSync(compiler)) {
+          installation = dirname(candidate)
+          break
+        }
+      }
+    }
+  }
   if (installation === '') throw new Error(`desktop native build: win32-${arch} needs Visual Studio C++ build tools (${component})`)
   const vcvarsall = join(installation, 'VC', 'Auxiliary', 'Build', 'vcvarsall.bat')
   const target = vcvarsallTarget(process.arch, arch)

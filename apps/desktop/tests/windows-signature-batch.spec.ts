@@ -37,7 +37,7 @@ test.skipIf(process.platform !== 'win32')('long Unicode paths retain the same Wi
   const root = await mkdtemp(join(tmpdir(), 'signature-batch-'))
   t.onTestFinished(() => rm(root, { recursive: true, force: true }))
   const shortPath = join(root, 'short.exe')
-  const directory = join(root, 'nested-'.repeat(15), 'nested-'.repeat(15))
+  const directory = join(root, 'nested-'.repeat(18), 'nested-'.repeat(18))
   await mkdir(directory, { recursive: true })
   const path = join(directory, "验证 ' 文件.exe")
   assert.ok(path.length > 260)

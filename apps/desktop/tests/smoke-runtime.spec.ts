@@ -85,7 +85,7 @@ it('uses the private readiness Cookie for every packaged runtime HTTP probe', as
   boundary.start.mockResolvedValue({ url: ctx.webServer.getOrigin(), injections: [], authenticationCookie: cookie })
   let smokeHome: string | undefined
   // Only package-manager and Office subprocess work is substituted; HTTP admission is real.
-  boundary.run.mockImplementation(async (_executable, args, options) => {
+  boundary.run.mockImplementation(async (executable, args, options) => {
     if (options.cwd === undefined) {
       const home = args.at(-1)!
       for (const extension of ['docx', 'xlsx', 'pptx']) writeFileSync(join(home, `input.${extension}`), 'fixture')
@@ -93,7 +93,9 @@ it('uses the private readiness Cookie for every packaged runtime HTTP probe', as
       const home = options.cwd
       smokeHome = home
       const installed = join(home, 'profiles', 'desktop', 'node_modules', 'desktop-installed-smoke-plugin')
-      if (args.includes('add')) cpSync(join(home, 'desktop-installed-smoke-plugin'), installed, { recursive: true })
+      if (executable === 'tar') {
+        expect(args).toEqual(['-czf', join(home, 'desktop-installed-smoke-plugin.tgz'), 'package'])
+      } else if (args.includes('add')) cpSync(join(home, 'package'), installed, { recursive: true })
       else {
         if (!args.includes('remove') || !isAbsolute(home) || dirname(home) !== resolve(tmpdir())
           || !basename(home).startsWith('dsh-desktop-smoke-')) throw new Error('unexpected package-manager fixture operation')
