@@ -8,10 +8,10 @@ import { createHash } from 'node:crypto'
 import { richFixture } from '../.build/fixtures.js'
 import { canonicalRichJson } from '../.build/upstream-validate.js'
 
-test('native fixture declares no device permissions or executable guest bridge', async () => {
+test('native product limits permissions to Internet and keeps the fixture preview inert', async () => {
   const module = JSON.parse(await readFile('harmony/entry/src/main/module.json5', 'utf8'))
-  assert.deepEqual(module.module.requestPermissions, [])
-  assert.equal(module.module.abilities[0].startWindowIcon, '$media:app_icon')
+  assert.deepEqual(module.module.requestPermissions, [{ name: 'ohos.permission.INTERNET' }])
+  assert.equal(module.module.abilities[0].startWindowIcon, '$media:feijian')
   assert.equal(module.module.abilities[0].startWindowBackground, '$color:start_window_background')
   const preview = await readFile('harmony/entry/src/main/ets/components/RichPreview.ets', 'utf8')
   assert.match(preview, /javaScriptAccess\(false\)/)
@@ -23,13 +23,17 @@ test('native fixture declares no device permissions or executable guest bridge',
   assert.match(badge, /app\.string\.replay_connected/)
   const page = await readFile('harmony/entry/src/main/ets/pages/Index.ets', 'utf8')
   assert.doesNotMatch(page, /setTimeout|demoResult/)
-  assert.match(page, /phase5Sessions\[this.selected\]\.views\[this.scenario\]/)
-  assert.match(page, /DisabledMobileProvider/)
+  assert.match(page, /@State private networkApproved: boolean = false/)
+  assert.match(page, /\.enabled\(this\.networkApproved && this\.compared/)
+  assert.match(page, /if \(next\.connectionGeneration !== this\.view\.connectionGeneration\) this\.networkApproved = false/)
   const generated = await readFile('harmony/entry/src/main/ets/generated/NativePresentation.ets', 'utf8')
+  assert.match(generated, /export const phase5Sessions: NativeSession/)
   assert.match(generated, /Generated from SemanticPhone/)
   assert.doesNotMatch(generated, /constructor\(public /)
   assert.match(generated, /this\.messages = messages/)
   const provider = await readFile('harmony/entry/src/main/ets/provider/MobileProvider.ets', 'utf8')
+  assert.match(provider, /class DisabledMobileProvider implements MobileProvider/)
+  assert.match(provider, /if \(packetJson\.length > 0\) throw new Error\('disabled'\)/)
   assert.doesNotMatch(provider, /registerJavaScriptProxy|runJavaScript|Bearer|Authorization/)
 })
 
@@ -74,6 +78,13 @@ test('native long-history fixture shares the bounded window and cache state whil
   assert.match(generated, /shared MessageWindow\(20\)/); assert.ok(!generated.includes('native-history-79'))
   assert.ok(generated.includes('native-history-80')); assert.ok(generated.includes('native-history-99'))
   const page = await readFile('harmony/entry/src/main/ets/pages/Index.ets', 'utf8'), provider = await readFile('harmony/entry/src/main/ets/provider/MobileProvider.ets', 'utf8')
-  assert.match(page, /List\(/); assert.match(page, /message\.id/); assert.match(page, /app\.string\.offline_cache/)
+  assert.match(page, /Scroll\(this\.scroller\)/)
+  assert.match(page, /ForEach\(this\.messagesBeforeRich,/)
+  assert.match(page, /ForEach\(this\.messagesAfterRich,/)
+  assert.match(page, /message\.id \+ ':' \+ this\.messageRows\.get\(message\.id\)\?\.revision/)
+  assert.match(page, /await this\.product\.loadOlder\(\)/)
+  assert.match(page, /this\.scroller\.scrollTo\(\{ xOffset: 0, yOffset: offset \}\)/)
+  assert.match(page, /this\.view\.readOnly && this\.view\.historySyncing !== true/)
+  assert.match(page, /app\.string\.product_history_cached_end/)
   assert.match(provider, /async read\(packetJson: string\)/); assert.doesNotMatch(provider, /fetch|http\.createHttp|createWebSocket|openSync|readSync/)
 })

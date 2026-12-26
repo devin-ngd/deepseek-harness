@@ -43,6 +43,12 @@ If the historical checkout in `projection-source.json` is missing, the pinned re
 
 ## Offline checks
 
+Run `node --run test:offline` from this directory for the historical Harmony integration and Node regressions. It checks the client, builds the shared core, exercises route restoration, generates assets and runs the isolated suites. The launcher compares the discovered files and the individual results, including the extra rich-inline client suites. It rejects failed, empty, repeated or skipped results. The network suite first creates and reopens a cancelled Phase11 session with four fixed responses. Phase26 reopens the same data in a fresh process and checks the initial reset without further model calls. The historical Phase26 entry still requires its original service files. Only the two emulator scenarios are deferred. The reports live under `.build/integration-*/`. This command does not certify the separate archive audit, emulator or hardware.
+
+The Windows run requires the retained local `evidence/` and `handoff/standard-plugin-workspace/` inputs, Chrome, the desktop build dependencies and both pinned Git revisions. Set `DSH_HARMONY_RC2_RESOURCES` to the original unsigned 0.2.1-rc.2.20261028.1 resources directory if it is outside the desktop build targets. The launcher checks the archive, navigation fix and rc2.16 sidecars before running that shell. It keeps the current settings shell on the current runtime. Missing or changed inputs stop the run. No archive is downloaded or installed.
+
+A disabled phone can display a saved revocation after explicit selection only when the selected document matches the local file for that scope. Selection still fails, the connection stays closed and the file handle is released before the next selection.
+
 Run from this directory. These commands prepare test bundles and check actual source with synthetic SDK ports; they do not install or pair an application.
 
 ```powershell

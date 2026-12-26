@@ -87,12 +87,13 @@ test('live fragments share the exact UTF-8 journal budget with retained events',
 test('actual recorded Session projects messages, rich references, tool completion and cancelled turn', () => {
   const model = new SemanticPhone(owner, limits, 256)
   model.accept(item(snapshot(rows)))
-  assert.equal(model.view.cursor, 32); assert.equal(model.view.task, 'cancelled')
+  assert.deepEqual(rows.map(row => row.seq), Array.from({ length: 32 }, (_, seq) => seq))
+  assert.equal(model.view.cursor, 31); assert.equal(model.view.task, 'cancelled')
   assert.ok(model.view.messages.some(message => message.rich.length === 2))
   assert.deepEqual(model.view.tools.map(tool => tool.state), ['completed'])
   assert.equal(model.view.readOnly, false)
   assert.ok(model.view.messages.some(message => message.role === 'context'))
-  const dispatch = model.view.messages.find(message => message.seq === 16)
+  const dispatch = model.view.messages.find(message => message.seq === 15)
   assert.equal(dispatch.role, 'context'); assert.ok(dispatch.parts[0].text.startsWith('Interactive input '))
 })
 test('ordinary human protocol examples and malformed dispatch text remain visible', () => {

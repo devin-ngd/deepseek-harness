@@ -4,6 +4,13 @@ import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+if (process.argv[2] === '--offline') {
+  await import('./offline-integration.mjs')
+} else {
+  await runAll()
+}
+
+async function runAll() {
 const project = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const config = JSON.parse(await readFile(join(project, 'source.json'), 'utf8'))
 await mkdir(join(project, '.build'), { recursive: true })
@@ -25,3 +32,4 @@ const code = await new Promise((accept, reject) => { child.once('error', reject)
 // Keep the reporter payload unchanged apart from owned text-file formatting; never copy a previous run's report.
 await writeFile(join(project, 'evidence/phase3-vitest.json'), (await readFile(report, 'utf8')).trimEnd() + '\n')
 process.exitCode = code
+}
