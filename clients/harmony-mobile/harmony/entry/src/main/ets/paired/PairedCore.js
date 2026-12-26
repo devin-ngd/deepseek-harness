@@ -2315,7 +2315,13 @@ function anchor(source) {
 var date = /* @__PURE__ */ anchor(dateSource);
 function timeSource(args) {
   const hhmm = `(?:[01]\\d|2[0-3]):[0-5]\\d`;
-  const regex = typeof args.precision === "number" ? args.precision === -1 ? `${hhmm}` : args.precision === 0 ? `${hhmm}:[0-5]\\d` : `${hhmm}:[0-5]\\d\\.\\d{${args.precision}}` : args.seconds ? `${hhmm}:[0-5]\\d(?:\\.\\d+)?` : `${hhmm}(?::[0-5]\\d(?:\\.\\d+)?)?`;
+  const regex = (() => {
+    if (typeof args.precision === "number") return (() => {
+      if (args.precision === -1) return `${hhmm}`;
+      return args.precision === 0 ? `${hhmm}:[0-5]\\d` : `${hhmm}:[0-5]\\d\\.\\d{${args.precision}}`;
+    })();
+    return args.seconds ? `${hhmm}:[0-5]\\d(?:\\.\\d+)?` : `${hhmm}(?::[0-5]\\d(?:\\.\\d+)?)?`;
+  })();
   return regex;
 }
 function time(args) {
@@ -2897,7 +2903,10 @@ var $ZodType = /* @__PURE__ */ $constructor("$ZodType", (inst, def) => {
   inst._zod.bag = inst._zod.bag || {};
   inst._zod.version = version;
   const defChecks = inst._zod.def.checks;
-  const checks = inst._zod.traits.has("$ZodCheck") ? [inst, ...defChecks ?? []] : defChecks?.length ? [...defChecks] : [];
+  const checks = (() => {
+    if (inst._zod.traits.has("$ZodCheck")) return [inst, ...defChecks ?? []];
+    return defChecks?.length ? [...defChecks] : [];
+  })();
   for (const ch of checks) {
     for (const fn of ch._zod.onattach) {
       fn(inst);
@@ -3012,8 +3021,7 @@ function standardProps(inst) {
         const r = inst._zod.run({ value, issues: [] }, ctx);
         if (!(r instanceof Promise))
           return toStandardResult(r, ctx);
-      } catch (_) {
-      }
+      } catch (syncError) { return validateAsync2(inst, value); }
       return validateAsync2(inst, value);
     },
     vendor: "zod",
@@ -3027,8 +3035,7 @@ var $ZodString = /* @__PURE__ */ $constructor("$ZodString", (inst, def) => {
     if (def.coerce)
       try {
         payload.value = String(payload.value);
-      } catch (_2) {
-      }
+      } catch (error) { /* Keep the original value so schema validation reports the conversion failure. */ }
     if (typeof payload.value === "string")
       return payload;
     payload.issues.push({
@@ -3468,13 +3475,18 @@ var $ZodNumber = /* @__PURE__ */ $constructor("$ZodNumber", (inst, def) => {
     if (def.coerce)
       try {
         payload.value = Number(payload.value);
-      } catch (_) {
-      }
+      } catch (error) { /* Keep the original value so schema validation reports the conversion failure. */ }
     const input2 = payload.value;
     if (typeof input2 === "number" && !Number.isNaN(input2) && Number.isFinite(input2)) {
       return payload;
     }
-    const received = typeof input2 === "number" ? Number.isNaN(input2) ? "NaN" : !Number.isFinite(input2) ? String(input2) : void 0 : void 0;
+    const received = (() => {
+      if (typeof input2 === "number") return (() => {
+        if (Number.isNaN(input2)) return "NaN";
+        return !Number.isFinite(input2) ? String(input2) : void 0;
+      })();
+      return void 0;
+    })();
     payload.issues.push({
       expected: "number",
       code: "invalid_type",
@@ -3496,8 +3508,7 @@ var $ZodBoolean = /* @__PURE__ */ $constructor("$ZodBoolean", (inst, def) => {
     if (def.coerce)
       try {
         payload.value = Boolean(payload.value);
-      } catch (_) {
-      }
+      } catch (error) { /* Keep the original value so schema validation reports the conversion failure. */ }
     const input2 = payload.value;
     if (typeof input2 === "boolean")
       return payload;
@@ -3517,8 +3528,7 @@ var $ZodBigInt = /* @__PURE__ */ $constructor("$ZodBigInt", (inst, def) => {
     if (def.coerce)
       try {
         payload.value = BigInt(payload.value);
-      } catch (_) {
-      }
+      } catch (error) { /* Keep the original value so schema validation reports the conversion failure. */ }
     if (typeof payload.value === "bigint")
       return payload;
     payload.issues.push({
@@ -3624,8 +3634,7 @@ var $ZodDate = /* @__PURE__ */ $constructor("$ZodDate", (inst, def) => {
     if (def.coerce) {
       try {
         payload.value = new Date(payload.value);
-      } catch (_err) {
-      }
+      } catch (error) { /* Keep the original value so schema validation reports the conversion failure. */ }
     }
     const input2 = payload.value;
     const isDate = input2 instanceof Date;
@@ -4040,7 +4049,10 @@ function handleUnionResults(results, final, inst, ctx) {
 }
 var $ZodUnion = /* @__PURE__ */ $constructor("$ZodUnion", (inst, def) => {
   $ZodType.init(inst, def);
-  defineLazyInternal(inst, "optin", (zod) => zod.def.options.some((o) => o._zod.optin === "defaulted") ? "defaulted" : zod.def.options.some((o) => o._zod.optin !== void 0) ? "optional" : void 0);
+  defineLazyInternal(inst, "optin", (zod) => (() => {
+    if (zod.def.options.some((o) => o._zod.optin === "defaulted")) return "defaulted";
+    return zod.def.options.some((o) => o._zod.optin !== void 0) ? "optional" : void 0;
+  })());
   defineLazyInternal(inst, "optout", (zod) => zod.def.options.some((o) => o._zod.optout === "optional") ? "optional" : void 0);
   defineLazyInternal(inst, "values", (zod) => {
     if (zod.def.options.every((o) => o._zod.values)) {
@@ -4771,7 +4783,10 @@ var $ZodLiteral = /* @__PURE__ */ $constructor("$ZodLiteral", (inst, def) => {
   inst._zod.values = values;
   defineLazyInternal(inst, "pattern", (zod) => {
     const vals = zod.def.values;
-    return new RegExp(vals.length ? `^(${vals.map((o) => typeof o === "string" ? escapeRegex(o) : o ? escapeRegex(o.toString()) : String(o)).join("|")})$` : "^[^\\s\\S]$");
+    return new RegExp(vals.length ? `^(${vals.map((o) => (() => {
+      if (typeof o === "string") return escapeRegex(o);
+      return o ? escapeRegex(o.toString()) : String(o);
+    })()).join("|")})$` : "^[^\\s\\S]$");
   });
   inst._zod.parse = (payload, _ctx) => {
     const input2 = payload.value;
@@ -5371,7 +5386,10 @@ function isRecursive(inst, stack, resolve) {
       const desc = Object.getOwnPropertyDescriptor(sh, key);
       if (spread && !desc.enumerable)
         continue;
-      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve) : NONE;
+      const child = (() => {
+        if (desc.get) return ASSUMED;
+        return desc.value?._zod ? isRecursive(desc.value, stack, resolve) : NONE;
+      })();
       if (child > answer)
         answer = child;
     }
@@ -7090,14 +7108,20 @@ var error12 = () => {
           return `Invalid input: expected ${stringifyPrimitive(issue2.values[0])}`;
         return `Invalid option: expected one of ${joinValues(issue2.values, "|")}`;
       case "too_big": {
-        const adj = issue2.exact ? "exactly " : issue2.inclusive ? "<=" : "<";
+        const adj = (() => {
+          if (issue2.exact) return "exactly ";
+          return issue2.inclusive ? "<=" : "<";
+        })();
         const sizing = getSizing(issue2.origin);
         if (sizing)
           return `Too big: expected ${issue2.origin ?? "value"} to have ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "elements"}`;
         return `Too big: expected ${issue2.origin ?? "value"} to be ${adj}${issue2.maximum.toString()}`;
       }
       case "too_small": {
-        const adj = issue2.exact ? "exactly " : issue2.inclusive ? ">=" : ">";
+        const adj = (() => {
+          if (issue2.exact) return "exactly ";
+          return issue2.inclusive ? ">=" : ">";
+        })();
         const sizing = getSizing(issue2.origin);
         if (sizing) {
           return `Too small: expected ${issue2.origin} to have ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
@@ -10248,7 +10272,10 @@ var error37 = () => {
       case "too_big": {
         const adj = issue2.inclusive ? "<=" : "<";
         const sizing = getSizing(issue2.origin);
-        const longName = issue2.origin === "date" ? "laat" : issue2.origin === "string" ? "lang" : "groot";
+        const longName = (() => {
+          if (issue2.origin === "date") return "laat";
+          return issue2.origin === "string" ? "lang" : "groot";
+        })();
         if (sizing)
           return `Te ${longName}: verwacht dat ${issue2.origin ?? "waarde"} ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "elementen"} ${sizing.verb}`;
         return `Te ${longName}: verwacht dat ${issue2.origin ?? "waarde"} ${adj}${issue2.maximum.toString()} is`;
@@ -10256,7 +10283,10 @@ var error37 = () => {
       case "too_small": {
         const adj = issue2.inclusive ? ">=" : ">";
         const sizing = getSizing(issue2.origin);
-        const shortName = issue2.origin === "date" ? "vroeg" : issue2.origin === "string" ? "kort" : "klein";
+        const shortName = (() => {
+          if (issue2.origin === "date") return "vroeg";
+          return issue2.origin === "string" ? "kort" : "klein";
+        })();
         if (sizing) {
           return `Te ${shortName}: verwacht dat ${issue2.origin} ${adj}${issue2.minimum.toString()} ${sizing.unit} ${sizing.verb}`;
         }
@@ -13319,8 +13349,7 @@ function compileFn(schema, options) {
   let recursive2 = true;
   try {
     recursive2 = isRecursiveSchema(schema);
-  } catch {
-  }
+  } catch (error) { /* Keep the conservative recursive flag and refuse compilation. */ }
   if (recursive2) {
     throw new ZodCompileUnsupportedError("a schema whose subtree contains a reference cycle");
   }
@@ -13336,8 +13365,11 @@ function compileFn(schema, options) {
   const constantNames = ["INVALID", ...ctx.constants.keys()];
   const constantValues = [INVALID, ...ctx.constants.values()];
   const code = doc.content.join("\n");
-  const fullCode = options?.debug ? constantNames.length > 0 ? `// Constants: ${constantNames.join(", ")}
-${code}` : code : "";
+  const fullCode = (() => {
+    if (options?.debug) return constantNames.length > 0 ? `// Constants: ${constantNames.join(", ")}
+${code}` : code;
+    return "";
+  })();
   const F = Function;
   const factoryCode = `return (input) => {
 ${code}
@@ -16833,15 +16865,21 @@ var tupleProcessor = (schema, ctx, _json, params) => {
   const def = schema._zod.def;
   json2.type = "array";
   const prefixPath = ctx.target === "draft-2020-12" ? "prefixItems" : "items";
-  const restPath = ctx.target === "draft-2020-12" ? "items" : ctx.target === "openapi-3.0" ? "items" : "additionalItems";
+  const restPath = (() => {
+    if (ctx.target === "draft-2020-12") return "items";
+    return ctx.target === "openapi-3.0" ? "items" : "additionalItems";
+  })();
   const prefixItems = def.items.map((x, i) => processSchema(x, ctx, {
     ...params,
     path: [...params.path, prefixPath, i]
   }));
-  const rest = def.rest ? processSchema(def.rest, ctx, {
+  const rest = (() => {
+    if (def.rest) return processSchema(def.rest, ctx, {
     ...params,
     path: [...params.path, restPath, ...ctx.target === "openapi-3.0" ? [def.items.length] : []]
-  }) : null;
+  });
+    return null;
+  })();
   let minItems = def.items.length;
   while (minItems > 0) {
     const item = def.items[minItems - 1];
@@ -17066,7 +17104,10 @@ var catchProcessor = (schema, ctx, json2, params) => {
 var pipeProcessor = (schema, ctx, _json, params) => {
   const def = schema._zod.def;
   const inIsTransform = def.in._zod.traits.has("$ZodTransform");
-  const innerType = ctx.io === "input" ? inIsTransform ? def.out : def.in : def.out;
+  const innerType = (() => {
+    if (ctx.io === "input") return inIsTransform ? def.out : def.in;
+    return def.out;
+  })();
   processSchema(innerType, ctx, params);
   const seen = ctx.seen.get(schema);
   seen.ref = innerType;
@@ -20276,8 +20317,7 @@ var PartialArguments = class _PartialArguments {
       let text3;
       try {
         text3 = JSON.parse(`"${this.slice(entry.start, entry.end)}"`);
-      } catch (_error) {
-      }
+      } catch (error) { /* Leave text unset so the partial input stays undecoded. */ }
       if (text3 !== void 0) entry.text = { at: entry.end, length: text3.length, text: text3 };
     }
     const read = entry.text ??= { at: entry.start, length: 0, text: "" };
@@ -20368,7 +20408,10 @@ var PartialArguments = class _PartialArguments {
         if (read.at === base + chunk.length) chunkIndex++;
         continue;
       }
-      const type = remaining.length > 1 ? remaining[1] : read.at + 1 < end ? this.chunks[chunkIndex + 1][0] : void 0;
+      const type = (() => {
+        if (remaining.length > 1) return remaining[1];
+        return read.at + 1 < end ? this.chunks[chunkIndex + 1][0] : void 0;
+      })();
       let decoded;
       let width = 2;
       if (remaining[0] === "\\" && type === void 0 && entry.end < 0) return;
@@ -20590,7 +20633,10 @@ var PartialArguments = class _PartialArguments {
   stepScalar(c, at) {
     if (c !== "," && c !== "}" && !isWhitespace(c)) return;
     this.closeValue(at);
-    this.#mode = c === "," ? "key-only" : c === "}" ? "closed" : "comma-or-end";
+    this.#mode = (() => {
+      if (c === ",") return "key-only";
+      return c === "}" ? "closed" : "comma-or-end";
+    })();
   }
   stepNested(c, at) {
     if (this.#nestedInString) {
@@ -21096,7 +21142,10 @@ var EncryptedRelayConnection = class {
         }
       }).catch((error62) => {
         const phase = this.phase;
-        if (phase !== "closed") this.observe(`failure-${phase}:${error62 instanceof E2EError ? error62.code : error62 instanceof SyntaxError ? "format" : "unexpected"}`);
+        if (phase !== "closed") this.observe(`failure-${phase}:${(() => {
+          if (error62 instanceof E2EError) return error62.code;
+          return error62 instanceof SyntaxError ? "format" : "unexpected";
+        })()}`);
         this.close();
       }).finally(() => {
         this.pending -= copy.byteLength;

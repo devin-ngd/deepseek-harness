@@ -5,8 +5,8 @@
   "resources": [
     {
       "name": "native-offline-core.js",
-      "bytes": 805617,
-      "sha256": "c4b0e41d0b07fc8bd64cc61688baaae3c9a27aa75922f91633202c45e998db82"
+      "bytes": 806803,
+      "sha256": "d1b1c0bc7cbbf59c497d5534bad98eed236478aaa453c9c2dc340f9d636cb5ff"
     },
     {
       "name": "native-policy.json",

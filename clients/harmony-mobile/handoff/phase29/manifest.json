@@ -48,8 +48,18 @@
     },
     {
       "path": "README.md",
-      "bytes": 819,
-      "sha256": "9e82d682f521434118e861f7436f44002559e3631a7d5de315c08da6cd68f522"
+      "bytes": 1096,
+      "sha256": "697e55de6e5064804f4dca30fce1dd09a3ec8e216d8d141ac97a3b7d543ca4b6"
+    },
+    {
+      "path": "README.i18n.yaml",
+      "bytes": 420,
+      "sha256": "a52ef73ce16835932ddb45904214f51e6ece58025334c04055af0f7b61f3873b"
+    },
+    {
+      "path": "README.zh.md",
+      "bytes": 850,
+      "sha256": "9342fe671c323806623344e4b786078cb04043d2885c92713981f1f74e2132b0"
     },
     {
       "path": "reference/acceptance.md",
@@ -78,8 +88,8 @@
     },
     {
       "path": "verify.mjs",
-      "bytes": 696531,
-      "sha256": "ae346d56448b402cc36b5ba9154c95717356dc934846009aa0632016da90dc21"
+      "bytes": 697537,
+      "sha256": "9ec46f6ef15daf6462658049e484c2cf2425eb37a5f975681fb769e4cef650ee"
     }
   ]
 }

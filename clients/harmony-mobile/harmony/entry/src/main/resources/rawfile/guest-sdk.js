@@ -5,6 +5,7 @@
     const mountId = "fixture-mount-replaced-by-renderer";
     const renderRevision = 1;
     const guestPacketBytes = 131072;
+    let heightCap = 12000;
     const clone = value => JSON.parse(JSON.stringify(value));
     let seq = 0, inboundSeq = 0, snapshot = null, stopped = false, timer = null, submitting = null, activePayload = null;
     let saveQueue = Promise.resolve(), submittedValues = null;
@@ -55,6 +56,10 @@
       if (envelope.type === 'theme') {
         document.documentElement.style.colorScheme = body.theme?.mode || 'light dark';
         for (const [name, value] of Object.entries(body.theme?.tokens || {})) document.documentElement.style.setProperty(name, value);
+      }
+      if (envelope.type === 'viewport') {
+        const next = Number(body.heightCap);
+        if (Number.isFinite(next)) { heightCap = Math.max(24, Math.min(12000, Math.round(next))); resize(); }
       }
       if (envelope.type === 'prepare.update') {
         document.body.inert = true;
@@ -120,15 +125,19 @@
       },
     };
     Object.defineProperty(window, 'rich', { value: Object.freeze(sdk), writable: false, configurable: false });
-    let lastResize = -Infinity, resizeTimer = null, lastHeight = -1;
+    let lastResize = -Infinity, resizeTimer = null, lastHeight = -1, tall = false;
     const root = document.querySelector('[data-rich-content-root]') || document.body;
+    // Toggling the scrollbar inside the observer callback re-wraps the observed root in the same frame, which Chrome reports as a window error.
+    document.documentElement.style.overflowY = 'hidden';
     const resize = () => {
       if (stopped) return;
       const remaining = 100 - (performance.now() - lastResize);
-      if (remaining > 0) { if (!resizeTimer) resizeTimer = setTimeout(() => { resizeTimer = null; resize(); }, remaining); return; }
+      if (remaining > 0) { if (!resizeTimer) resizeTimer = setTimeout(() => { resizeTimer = null; lastResize = -Infinity; resize(); }, remaining); return; }
       lastResize = performance.now();
-      const height = Math.max(24, Math.min(12000, Math.ceil(Math.max(root.scrollHeight, root.getBoundingClientRect().height))));
-      if (height !== lastHeight) { lastHeight = height; packet('resize', { height }); }
+      const raw = Math.ceil(Math.max(root.scrollHeight, root.getBoundingClientRect().height));
+      if ((raw > heightCap) !== tall) { tall = !tall; setTimeout(() => { if (!stopped) document.documentElement.style.overflowY = tall ? 'auto' : 'hidden'; }, 0); }
+      const height = Math.max(24, Math.min(heightCap, raw));
+      if (lastHeight < 0 || Math.abs(height - lastHeight) > 1) { lastHeight = height; packet('resize', { height }); }
     };
     new ResizeObserver(resize).observe(root);
     let contentFailed = false;
@@ -141,7 +150,8 @@
       if (snapshot && dirty.size) void save().then(() => report(false), error => { notifyFailure(error); report(true); });
       else report(false);
     };
-    window.addEventListener('error', event => reportFailure(event.message));
+    // Browsers raise this for harmless layout feedback loops, including ones caused by generated code's own observers; it is not a code failure.
+    window.addEventListener('error', event => { if (!/^ResizeObserver loop/.test(event.message)) reportFailure(event.message); });
     window.addEventListener('unhandledrejection', event => reportFailure(event.reason));
     packet('ready', { sdkVersion: '1', capabilities: ['draft', 'action', 'resize'] });
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => requestAnimationFrame(() => {

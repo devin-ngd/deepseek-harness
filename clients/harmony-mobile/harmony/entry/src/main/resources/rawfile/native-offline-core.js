@@ -143,7 +143,10 @@ function richMarkerIds(text2) {
 function canonicalRichJson(value) {
   if (Array.isArray(value)) return `[${value.map(canonicalRichJson).join(",")}]`;
   if (value !== null && typeof value === "object") {
-    const entries = Object.entries(value).sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0);
+    const entries = Object.entries(value).sort(([left], [right]) => (() => {
+      if (left < right) return -1;
+      return left > right ? 1 : 0;
+    })());
     return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${canonicalRichJson(item)}`).join(",")}}`;
   }
   return JSON.stringify(value);
@@ -3243,7 +3246,13 @@ var dateSource = `(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][
 var date = /* @__PURE__ */ new RegExp(`^${dateSource}$`);
 function timeSource(args) {
   const hhmm = `(?:[01]\\d|2[0-3]):[0-5]\\d`;
-  const regex = typeof args.precision === "number" ? args.precision === -1 ? `${hhmm}` : args.precision === 0 ? `${hhmm}:[0-5]\\d` : `${hhmm}:[0-5]\\d\\.\\d{${args.precision}}` : `${hhmm}(?::[0-5]\\d(?:\\.\\d+)?)?`;
+  const regex = (() => {
+    if (typeof args.precision === "number") return (() => {
+      if (args.precision === -1) return `${hhmm}`;
+      return args.precision === 0 ? `${hhmm}:[0-5]\\d` : `${hhmm}:[0-5]\\d\\.\\d{${args.precision}}`;
+    })();
+    return `${hhmm}(?::[0-5]\\d(?:\\.\\d+)?)?`;
+  })();
   return regex;
 }
 function time(args) {
@@ -4004,8 +4013,7 @@ var $ZodString = /* @__PURE__ */ $constructor("$ZodString", (inst, def) => {
     if (def.coerce)
       try {
         payload.value = String(payload.value);
-      } catch (_2) {
-      }
+      } catch (error) { /* Keep the original value so schema validation reports the conversion failure. */ }
     if (typeof payload.value === "string")
       return payload;
     payload.issues.push({
@@ -4329,13 +4337,18 @@ var $ZodNumber = /* @__PURE__ */ $constructor("$ZodNumber", (inst, def) => {
     if (def.coerce)
       try {
         payload.value = Number(payload.value);
-      } catch (_) {
-      }
+      } catch (error) { /* Keep the original value so schema validation reports the conversion failure. */ }
     const input = payload.value;
     if (typeof input === "number" && !Number.isNaN(input) && Number.isFinite(input)) {
       return payload;
     }
-    const received = typeof input === "number" ? Number.isNaN(input) ? "NaN" : !Number.isFinite(input) ? "Infinity" : void 0 : void 0;
+    const received = (() => {
+      if (typeof input === "number") return (() => {
+        if (Number.isNaN(input)) return "NaN";
+        return !Number.isFinite(input) ? "Infinity" : void 0;
+      })();
+      return void 0;
+    })();
     payload.issues.push({
       expected: "number",
       code: "invalid_type",
@@ -4357,8 +4370,7 @@ var $ZodBoolean = /* @__PURE__ */ $constructor("$ZodBoolean", (inst, def) => {
     if (def.coerce)
       try {
         payload.value = Boolean(payload.value);
-      } catch (_) {
-      }
+      } catch (error) { /* Keep the original value so schema validation reports the conversion failure. */ }
     const input = payload.value;
     if (typeof input === "boolean")
       return payload;
@@ -4378,8 +4390,7 @@ var $ZodBigInt = /* @__PURE__ */ $constructor("$ZodBigInt", (inst, def) => {
     if (def.coerce)
       try {
         payload.value = BigInt(payload.value);
-      } catch (_) {
-      }
+      } catch (error) { /* Keep the original value so schema validation reports the conversion failure. */ }
     if (typeof payload.value === "bigint")
       return payload;
     payload.issues.push({
@@ -4485,8 +4496,7 @@ var $ZodDate = /* @__PURE__ */ $constructor("$ZodDate", (inst, def) => {
     if (def.coerce) {
       try {
         payload.value = new Date(payload.value);
-      } catch (_err) {
-      }
+      } catch (error) { /* Keep the original value so schema validation reports the conversion failure. */ }
     }
     const input = payload.value;
     const isDate = input instanceof Date;
@@ -5449,7 +5459,10 @@ var $ZodLiteral = /* @__PURE__ */ $constructor("$ZodLiteral", (inst, def) => {
   }
   const values2 = new Set(def.values);
   inst._zod.values = values2;
-  inst._zod.pattern = new RegExp(`^(${def.values.map((o) => typeof o === "string" ? escapeRegex(o) : o ? escapeRegex(o.toString()) : String(o)).join("|")})$`);
+  inst._zod.pattern = new RegExp(`^(${def.values.map((o) => (() => {
+    if (typeof o === "string") return escapeRegex(o);
+    return o ? escapeRegex(o.toString()) : String(o);
+  })()).join("|")})$`);
   inst._zod.parse = (payload, _ctx) => {
     const input = payload.value;
     if (values2.has(input)) {
@@ -9735,7 +9748,10 @@ var error31 = () => {
       case "too_big": {
         const adj = issue2.inclusive ? "<=" : "<";
         const sizing = getSizing(issue2.origin);
-        const longName = issue2.origin === "date" ? "laat" : issue2.origin === "string" ? "lang" : "groot";
+        const longName = (() => {
+          if (issue2.origin === "date") return "laat";
+          return issue2.origin === "string" ? "lang" : "groot";
+        })();
         if (sizing)
           return `Te ${longName}: verwacht dat ${issue2.origin ?? "waarde"} ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "elementen"} ${sizing.verb}`;
         return `Te ${longName}: verwacht dat ${issue2.origin ?? "waarde"} ${adj}${issue2.maximum.toString()} is`;
@@ -9743,7 +9759,10 @@ var error31 = () => {
       case "too_small": {
         const adj = issue2.inclusive ? ">=" : ">";
         const sizing = getSizing(issue2.origin);
-        const shortName = issue2.origin === "date" ? "vroeg" : issue2.origin === "string" ? "kort" : "klein";
+        const shortName = (() => {
+          if (issue2.origin === "date") return "vroeg";
+          return issue2.origin === "string" ? "kort" : "klein";
+        })();
         if (sizing) {
           return `Te ${shortName}: verwacht dat ${issue2.origin} ${adj}${issue2.minimum.toString()} ${sizing.unit} ${sizing.verb}`;
         }
@@ -13698,15 +13717,21 @@ var tupleProcessor = (schema, ctx, _json, params) => {
   const def = schema._zod.def;
   json2.type = "array";
   const prefixPath = ctx.target === "draft-2020-12" ? "prefixItems" : "items";
-  const restPath = ctx.target === "draft-2020-12" ? "items" : ctx.target === "openapi-3.0" ? "items" : "additionalItems";
+  const restPath = (() => {
+    if (ctx.target === "draft-2020-12") return "items";
+    return ctx.target === "openapi-3.0" ? "items" : "additionalItems";
+  })();
   const prefixItems = def.items.map((x, i) => process(x, ctx, {
     ...params,
     path: [...params.path, prefixPath, i]
   }));
-  const rest = def.rest ? process(def.rest, ctx, {
+  const rest = (() => {
+    if (def.rest) return process(def.rest, ctx, {
     ...params,
     path: [...params.path, restPath, ...ctx.target === "openapi-3.0" ? [def.items.length] : []]
-  }) : null;
+  });
+    return null;
+  })();
   if (ctx.target === "draft-2020-12") {
     json2.prefixItems = prefixItems;
     if (rest) {
@@ -13819,7 +13844,10 @@ var catchProcessor = (schema, ctx, json2, params) => {
 var pipeProcessor = (schema, ctx, _json, params) => {
   const def = schema._zod.def;
   const inIsTransform = def.in._zod.traits.has("$ZodTransform");
-  const innerType = ctx.io === "input" ? inIsTransform ? def.out : def.in : def.out;
+  const innerType = (() => {
+    if (ctx.io === "input") return inIsTransform ? def.out : def.in;
+    return def.out;
+  })();
   process(innerType, ctx, params);
   const seen = ctx.seen.get(schema);
   seen.ref = innerType;
@@ -16357,7 +16385,10 @@ function createRichToolSourceProjection(hash2) {
 function richProjectionHistoryStart(events) {
   let first = null;
   for (const event of events) {
-    const targets = event.type === "rich-inline/source-offload" ? richSourceDecisionSchema.parse(event.data).targets : event.type === "rich-inline/tool-offload" ? richToolDecisionSchema.parse(event.data).targets : [];
+    const targets = (() => {
+      if (event.type === "rich-inline/source-offload") return richSourceDecisionSchema.parse(event.data).targets;
+      return event.type === "rich-inline/tool-offload" ? richToolDecisionSchema.parse(event.data).targets : [];
+    })();
     for (const target of targets) if (first === null || target.seq < first) first = target.seq;
   }
   return first;
@@ -16867,7 +16898,10 @@ function decodeDomain(value, owner, limits) {
     const live2 = object2(frame.frame);
     integer2(live2.revision);
     string4(live2.attemptId, 128);
-    keys(live2, live2.type === "start" ? ["type", "attemptId", "revision", "startedAfterSeq", "turn", "step"] : live2.type === "chunk" ? ["type", "attemptId", "revision", "index", "time", "chunk"] : ["type", "attemptId", "revision", "index", "outcome"]);
+    keys(live2, (() => {
+      if (live2.type === "start") return ["type", "attemptId", "revision", "startedAfterSeq", "turn", "step"];
+      return live2.type === "chunk" ? ["type", "attemptId", "revision", "index", "time", "chunk"] : ["type", "attemptId", "revision", "index", "outcome"];
+    })());
     if (live2.type === "start") {
       integer2(live2.startedAfterSeq, -1);
       integer2(live2.turn, 1);
@@ -16985,7 +17019,10 @@ function decodeRich(value, owner, limits) {
 }
 function failureView(failure) {
   const value = object2(failure);
-  return value.code === "AUTH" ? "" : typeof value.message === "string" ? value.message : "desktop-failure";
+  return (() => {
+    if (value.code === "AUTH") return "";
+    return typeof value.message === "string" ? value.message : "desktop-failure";
+  })();
 }
 
 // clients/harmony-mobile/src/native-port.ts
@@ -17876,7 +17913,10 @@ var MessageWindow = class {
     const ids = new Set(messages.map((row) => row.id));
     if (ids.size !== messages.length) throw new TransportError("read-conflict");
     const index3 = this.anchor === null ? -1 : messages.findIndex((row) => row.id === this.anchor.id), missing = this.anchor !== null && index3 === -1;
-    this.start = this.tail ? Math.max(0, messages.length - this.maxRows) : index3 >= 0 ? index3 : Math.min(this.start, Math.max(0, messages.length - this.maxRows));
+    this.start = (() => {
+      if (this.tail) return Math.max(0, messages.length - this.maxRows);
+      return index3 >= 0 ? index3 : Math.min(this.start, Math.max(0, messages.length - this.maxRows));
+    })();
     this.rows = messages.slice(this.start, this.start + this.maxRows);
     return { rows: structuredClone(this.rows), anchor: missing ? null : this.anchor, anchorMissing: missing, total: messages.length };
   }
@@ -18018,7 +18058,14 @@ var BrowserRichRenderer = class {
     this.sequence = 0;
     this.errorValue = null;
     const snapshot = mount.snapshot, m = snapshot.manifest;
-    const mismatch = this.policy.rendererVersion !== MOBILE_RENDERER_VERSION ? "renderer-version-mismatch" : snapshot.protocol !== "lumina-rich/1" ? "rich-protocol-mismatch" : !await verifyRichContent(snapshot) ? "content-hash-mismatch" : null;
+    let mismatch
+    if (this.policy.rendererVersion !== MOBILE_RENDERER_VERSION) {
+      mismatch = 'renderer-version-mismatch'
+    } else if (snapshot.protocol !== 'lumina-rich/1') {
+      mismatch = 'rich-protocol-mismatch'
+    } else {
+      mismatch = !await verifyRichContent(snapshot) ? 'content-hash-mismatch' : null
+    }
     this.frame.setAttribute("sandbox", "allow-scripts allow-forms");
     this.frame.setAttribute("referrerpolicy", "no-referrer");
     if (mismatch !== null) {
