@@ -2,7 +2,6 @@
 import { it, expect, vi } from 'vitest'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import Gateway from '@deepseek-ai/dsh-api-gateway'
 import Approval, { type ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
@@ -25,7 +24,7 @@ async function fixture(label: string) {
   const parent=process.env.DSH_HARMONY_INTEGRATION_WORLD; if(parent===undefined)throw new Error('isolated normal profile test required')
   const world=join(parent,label);await mkdir(world)
   const config=(await readFile(new URL('./cordis.yml',import.meta.url),'utf8')).replace('provider: rich-inline-replay','provider: normal-test-provider').replace('model: rich-inline-fixed','model: normal-test-model')
-  const ctx=await loadProfileServices(world,config);await ctx.plugin(Gateway)
+  const ctx=await loadProfileServices(world,config);expect(ctx.typertGateway).toBeDefined()
   ctx.provide('profileContext',{name:'normal-user-profile',dir:world,patchPath:join(world,'patch.yml'),installAnchor:world,cwd:world,home:world,startedBundles:[],overlays:[],telemetryDisabledEnv:undefined})
   await ctx.sessionController.create({sessionId,cwd:world});await ctx.sessionController.create({sessionId:otherId,cwd:world})
   let grant: AuthenticatedDeviceScope={desktopId,profileId:id<'mobile-profile'>('normal-user-profile'),deviceId,epoch:1,sessions:[sessionId,otherId],operations,expiresAt:Date.now()+60000,revoked:false}

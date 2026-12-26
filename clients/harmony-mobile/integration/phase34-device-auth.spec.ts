@@ -6,7 +6,6 @@ import * as DisabledCarrier from './disabled-carrier.ts'
 import RemoteAccess from '@deepseek-ai/dsh-api-remote-access'
 import Authorization from '@deepseek-ai/dsh-authorization'
 import type { AuthorizationPrompt } from '@deepseek-ai/dsh-authorization/types'
-import Gateway from '@deepseek-ai/dsh-api-gateway'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MemoryCredentials } from '../../../packages/credentials/authorization/tests/memory.ts'
@@ -238,7 +237,7 @@ it('new authentication owner drives real phase32 Gateway metadata/follow while r
   const parent = process.env.DSH_HARMONY_INTEGRATION_WORLD
   if (parent === undefined) throw new Error('Isolated phase34 launcher required')
   const world = join(parent, 'phase34-auth-gateway'); await mkdir(world, { recursive: true })
-  const ctx = await sourceComposition(world); await ctx.plugin(Gateway)
+  const ctx = await sourceComposition(world); expect(ctx.typertGateway).toBeDefined()
   const upload = vi.spyOn(ctx.deepseekLlmApiExtensions, 'prepare').mockImplementation(async () => { throw new Error('PHASE34_UPLOAD_DISABLED') })
   const f = await fixture({ limits: { maxGrantTtlMs: 1000, maxConnectionTtlMs: 1000, challengeTtlMs: 1000, maxDevices: 1, maxChallengeIssues: 8, maxSessions: 1, maxProofBytes: 4096 } }, ctx)
   const sessionId = SessionId('phase34-session'); await ctx.sessionController.create({ sessionId, cwd: world })

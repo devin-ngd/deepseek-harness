@@ -2,7 +2,6 @@
 import { it, expect, vi } from 'vitest'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import Gateway from '@deepseek-ai/dsh-api-gateway'
 import Authorization from '@deepseek-ai/dsh-authorization'
 import { MemoryCredentials } from '../../../packages/credentials/authorization/tests/memory.ts'
 import { loadProfileServices } from './profile-services.ts'
@@ -28,7 +27,7 @@ async function fixture(label: string, reopenWorld?: string) {
   const config = (await readFile(new URL('./cordis.yml', import.meta.url), 'utf8')).replace('provider: rich-inline-replay', 'provider: unused-test-provider').replace('model: rich-inline-fixed', 'model: unused-test-model')
   const ctx = await loadProfileServices(world, config)
   ctx.provide('profileContext', { name: profileId, dir: world, patchPath: join(world, 'patch.yml'), installAnchor: world, cwd: world, home: world, startedBundles: [], overlays: [], telemetryDisabledEnv: undefined })
-  await ctx.plugin(Gateway); await ctx.plugin(MemoryCredentials); await ctx.plugin(Authorization)
+  expect(ctx.typertGateway).toBeDefined(); await ctx.plugin(MemoryCredentials); await ctx.plugin(Authorization)
   if (reopenWorld === undefined) { await ctx.sessionController.create({ sessionId, cwd: world }); await ctx.sessionController.create({ sessionId: otherSession, cwd: world }) }
   const template = resolveFieldConfig(JSON.parse(await readFile(new URL('../replay-profile/field.enabled.example.json', import.meta.url), 'utf8')))
   if (!template.enabled) throw new Error('missing synthetic policy limits')

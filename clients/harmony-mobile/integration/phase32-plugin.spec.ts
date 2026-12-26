@@ -2,7 +2,6 @@
 import { mkdir, readdir, writeFile, readFile, access } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
-import Gateway from '@deepseek-ai/dsh-api-gateway'
 import { deviceRemotePolicy } from '../desktop-plugin/src/device-policy.ts'
 import type { PeerScope } from '@deepseek-ai/dsh-typert-protocol'
 import { SessionId } from '@deepseek-ai/dsh-session'
@@ -28,7 +27,7 @@ async function composition(label: string) {
   const parent = process.env.DSH_HARMONY_INTEGRATION_WORLD
   if (parent === undefined) throw new Error('Isolated phase32 launcher required')
   const world = join(parent, label); await mkdir(world, { recursive: true })
-  const ctx = await sourceComposition(world); await ctx.plugin(Gateway)
+  const ctx = await sourceComposition(world); expect(ctx.typertGateway).toBeDefined()
   return { ctx, world }
 }
 async function devices(ctx: Awaited<ReturnType<typeof sourceComposition>>) {
@@ -100,11 +99,11 @@ it('production journal refuses missing recovery state, repeated creation and cha
   const { ctx, world } = await composition('phase32-journal-recovery')
   try {
     await devices(ctx)
-    await expect(ctx.plugin(Plugin, { enabled: true, desktopId, profileId: 'phase32-profile' })).rejects.toMatchObject({ code: 'journal-recovery-invalid' })
+    await expect(ctx.plugin(Plugin, { enabled: true, desktopId, profileId: 'phase32-profile' })).rejects.toMatchObject({ stage: 'journal-open', cleanupFailed: false, cause: { code: 'journal-recovery-invalid' } })
     expect(ctx.get('harmonyDesktop')).toBeUndefined()
     const initialized = ctx.plugin(Plugin, { enabled: true, desktopId, profileId: 'phase32-profile', journalMode: 'create' }); await initialized; await initialized.dispose()
-    await expect(ctx.plugin(Plugin, { enabled: true, desktopId, profileId: 'phase32-profile', journalMode: 'create' })).rejects.toMatchObject({ code: 'journal-already-exists' })
-    await expect(ctx.plugin(Plugin, { enabled: true, desktopId, profileId: 'wrong-profile' })).rejects.toMatchObject({ code: 'journal-recovery-invalid' })
+    await expect(ctx.plugin(Plugin, { enabled: true, desktopId, profileId: 'phase32-profile', journalMode: 'create' })).rejects.toMatchObject({ stage: 'journal-open', cleanupFailed: false, cause: { code: 'journal-already-exists' } })
+    await expect(ctx.plugin(Plugin, { enabled: true, desktopId, profileId: 'wrong-profile' })).rejects.toMatchObject({ stage: 'journal-open', cleanupFailed: false, cause: { code: 'journal-recovery-invalid' } })
     expect(ctx.typert.local.get('harmonyDesktop/request')).toBeUndefined()
     const file = join(world, 'state/harmony_mobile_admission.json'), saved = JSON.parse(await readFile(file, 'utf8'))
     expect(saved.global).toEqual({ state: 'ready', desktopId, profileId: 'phase32-profile' })

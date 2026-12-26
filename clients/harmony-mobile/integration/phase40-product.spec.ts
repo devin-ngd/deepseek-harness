@@ -1,9 +1,8 @@
 /** Actual current desktop plugin/Gateway and ETS connection owner with synthetic SDK and loopback relay. No task/model/user key or installed profile is touched. */
 import { expect, it, vi } from 'vitest'
 import WebSocket from 'ws'
-import { mkdir } from 'node:fs/promises'
+import { mkdtemp } from 'node:fs/promises'
 import { join } from 'node:path'
-import Gateway from '@deepseek-ai/dsh-api-gateway'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { sourceComposition } from './source-composition.ts'
 import { createOfflineFirstPairing } from './offline-first-pairing.ts'
@@ -39,7 +38,7 @@ it('desktop acquisition and expiry scheduler faults remove every previously acqu
   })())) throw new Error('timer fault'); return clock.after(ms, callback) } }, openPorts = () => ({ control, signer: desktopKey, primitives: nodeE2EPrimitives, remotePublicSpki: phoneKey.publicSpki, scheduler, clock: () => clock.now, agreement: async () => ({ key: new ImportedP256Agreement(fixtureKey(3).pkcs8), nonce: Buffer.alloc(32, 3) }), data: async () => { throw new Error('must not dial data') } }); await expect(new PairedDesktopRelay(w.owner, { trust: endpointTrust('desktop', clock), policy, sweepIntervalMs: 100, deviceId: w.bootstrap.deviceId, openPorts }).mount(w.ctx)).rejects.toThrow('initialization'); expect(control.closed).toBe(true); expect(control.frames.size + control.ends.size + clock.pending.size).toBe(0) } } finally { await w.close() }
 })
 it('native HUKS/WS owner authenticates original grant through actual desktop plugin, streams scoped frames and unload/background close every port', async () => {
-  const parent = process.env.DSH_HARMONY_INTEGRATION_WORLD; if (parent === undefined) throw new Error('isolated launcher missing'); const world = join(parent, 'phase40-product'); await mkdir(world); const fakeClock = vi.spyOn(Date, 'now').mockReturnValue(1000), ctx = await sourceComposition(world); await ctx.plugin(Gateway)
+  const parent = process.env.DSH_HARMONY_INTEGRATION_WORLD; if (parent === undefined) throw new Error('isolated launcher missing'); const world = await mkdtemp(join(parent, 'phase40-product' + '-')); const fakeClock = vi.spyOn(Date, 'now').mockReturnValue(1000), ctx = await sourceComposition(world); expect(ctx.typertGateway).toBeDefined()
   const w = await createOfflineFirstPairing({ enabled: true, mode: 'synthetic-memory-only' }, ctx); if (w === undefined) throw new Error('pairing absent'); const preparing = w.prepare(); for (let n = 0; n < 40 && !w.native.decisions.length; n++) await Promise.resolve(); w.choosePhone(true, true); await preparing; await w.connect(); const initial = await w.grant('allow'), authority = {}, relay = createStandaloneRelay(hostConfig, authority, () => 1000, () => {}, fixtureSource()); if (relay === undefined) throw new Error('relay absent'); await relay.start(); const sockets: WebSocket[] = [], clock = new FixtureClock(), scheduler = { after: (ms: number, callback: () => void) => { const timer = setTimeout(callback, ms); return () => clearTimeout(timer) } }; let generation = 0
   const ws = (path: string, protocol: string, headers: Record<string, string>) => { const socket = new WebSocket('ws://127.0.0.1:' + relay.port() + path, protocol, { headers: { Host: audience, ...headers }, perMessageDeflate: false, handshakeTimeout: 2000 }); socket.on('error', () => {}); sockets.push(socket); return socket }
   ctx.provide('harmonyAuthenticatedDevices', w.owner)

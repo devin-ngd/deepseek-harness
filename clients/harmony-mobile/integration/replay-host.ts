@@ -15,6 +15,23 @@ export const authored = ['phone-form', 'other-form'].map(key => ({ key,
   css: 'form{display:grid;gap:12px}button,input{min-height:44px}',
   js: 'window.rich.bindForm(document.querySelector("form"))', fallbackText: 'Fixed mobile replay form', stateSchemaVersion: 1, values: {} }))
 
+/** Hold the first text delta until the native subscriber has presented it.
+ * @param ctx - isolated profile with a fixed response adapter.
+ * @param presented - resolves once the live view arrives, or rejects on timeout.
+ */
+export function observeFirstDelta(ctx: Context, presented: () => Promise<void>): void {
+  let pending = true
+  ctx.on('llm/stream', async function* (_options, next) {
+    for await (const chunk of next()) {
+      yield chunk
+      if (pending && chunk.type === 'text-delta') {
+        pending = false
+        await presented()
+      }
+    }
+  })
+}
+
 function textChunks(text: string): ReplayEntry {
   return { kind: 'chunks', chunks: [{ type: 'block-start', index: 0, blockType: 'text' },
     ...[text.slice(0, 24), text.slice(24)].map(text => ({ type: 'text-delta' as const, index: 0, text })),

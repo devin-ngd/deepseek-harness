@@ -3,6 +3,7 @@ import type {} from '@deepseek-ai/dsh-compaction-basic'
 import { it, expect, vi } from 'vitest'
 import { readFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { OfflineReplayCounter } from '@deepseek-ai/dsh-llm/offline-replay'
 import Presets from '@deepseek-ai/dsh-agent-preset-registry'
 import { LlmAdapter, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { z } from 'zod'
@@ -20,6 +21,7 @@ import { loadProfileServices } from './profile-services.ts'
 const sessionId = id<'SessionId'>('normal-controls-target'), existingId = id<'SessionId'>('existing-unrelated'), desktopId = id<'mobile-desktop'>('normal-controls-desktop'), deviceId = id<'mobile-device'>('normal-controls-phone')
 const policy = { enabled: true, profileId: 'normal-controls', presetId: 'harmony-mobile-link-test', presetName: 'Mobile link test (synthetic)', provider: 'harmony-link-test', model: 'fixed-three', responseLimit: 3, ttlMs: 60000, paceMs: 1, maxTokens: 4096, contextWindow: 100000 }
 class Sentinel extends LlmAdapter {
+  override readonly offlineReplayCounter = new OfflineReplayCounter([{ provider: 'sentinel', model: 'sentinel' }], 2)
   calls = 0
   resolves = 0
   override resolveModel(provider: string, model: string) { this.resolves++; return Promise.resolve({ provider, id: model, name: model, context: { contextWindow: 100000 } }) }
@@ -89,7 +91,11 @@ it('normal product task and rich action consume exactly three fixed responses wh
     const output = { profileId: 'normal-controls', preset: policy.presetId, fixedRequests, duplicateTaskDispatches, richState: 'completed', values, unrelatedProviderDispatches: f.sentinel.calls, globalDefaultSaved: saveDefault.mock.calls.length, globalOfflinePolicyChanged: requireOffline.mock.calls.length }
     expect(output).toEqual(JSON.parse(await readFile(new URL('../tests/fixtures/normal-controls.expected.json', import.meta.url), 'utf8')))
     await plugin.dispose(); plugin = undefined
-    await expect(Promise.resolve().then(() => consume(f.ctx.llm.stream({ provider: 'sentinel', model: 'sentinel', sessionId, messages: [], purpose: 'compaction' })))).rejects.toMatchObject({ code: 'HARMONY_TEST_CLOSED' })
+    const blocked = { provider: 'sentinel', model: 'sentinel', sessionId, messages: [], purpose: 'compaction' as const }
+    await expect(Promise.resolve().then(() => consume(f.ctx.llm.stream(blocked)))).rejects.toMatchObject({ code: 'LLM_REPLAY_DISPATCH_REFUSED' })
+    const fallback = vi.fn(() => f.sentinel.stream(blocked))
+    await expect(Promise.resolve().then(() => consume(target.ctx.waterfall(f.ctx.llm, 'llm/stream', blocked, fallback)))).rejects.toMatchObject({ code: 'HARMONY_TEST_CLOSED' })
+    expect(fallback).not.toHaveBeenCalled()
     expect(f.sentinel.calls).toBe(2)
     await f.send(sessionId, 'Must remain blocked after unload.'); await target.whenIdle(); expect(f.sentinel.calls).toBe(2)
   } finally { await plugin?.dispose(); await f.ctx.fiber.dispose() }
