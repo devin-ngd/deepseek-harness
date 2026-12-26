@@ -33,7 +33,10 @@ async function layout() {
   assert.ok(ownedPresent, 'owned app window unavailable; no UI input allowed'); assert.equal(foreignPresent, false)
   return { nodes, safe, path: local }
 }
-function select(nodes, selector) { const rows = nodes.filter(node => node.visible === 'true' && (selector.startsWith('id:') ? node.id === selector.slice(3) : selector.startsWith('text:') ? node.text === selector.slice(5) : selector.startsWith('hint:') && node.hint === selector.slice(5))); assert.equal(rows.length, 1, 'one visible owned control required'); assert.notEqual(rows[0].enabled, 'false'); return rows[0] }
+function select(nodes, selector) { const rows = nodes.filter(node => node.visible === 'true' && ((() => {
+  if (selector.startsWith('id:')) return node.id === selector.slice(3);
+  return selector.startsWith('text:') ? node.text === selector.slice(5) : selector.startsWith('hint:') && node.hint === selector.slice(5);
+})())); assert.equal(rows.length, 1, 'one visible owned control required'); assert.notEqual(rows[0].enabled, 'false'); return rows[0] }
 function point(node) { const match = /^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$/.exec(node.bounds); assert.ok(match); const [left, top, right, bottom] = match.slice(1).map(Number); assert.ok(right > left && bottom > top); return [String(Math.floor((left + right) / 2)), String(Math.floor((top + bottom) / 2))] }
 async function offerFile(path) {
   const selected = resolve(path), child = relative(resolve(PLAN.local.world, 'exchange'), selected); assert.match(child, /^run-[A-Za-z0-9_-]+[\\/]desktop-offer\.json$/)

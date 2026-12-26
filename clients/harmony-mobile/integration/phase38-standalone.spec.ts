@@ -64,7 +64,16 @@ it('shared adapter rejects a payload limit that ws would truncate to a negative 
 })
 it.each(['query', 'host', 'cookie', 'origin', 'protocol', 'role', 'token', 'noBearer'] as const)('shared upgrade rejects %s even for a locally provisioned room', async (kind: string) => {
   const f = await fixture(); f.provision()
-  try { const extra = kind === 'query' ? { path: RELAY_PATH + '?token=fixture' } : kind === 'protocol' ? { protocol: 'other' } : { headers: kind === 'host' ? { Host: 'other.example' } : kind === 'cookie' ? { Cookie: 'fixture=1' } : kind === 'origin' ? { Origin: 'https://fixture.example' } : kind === 'noBearer' ? { Authorization: 'Basic fixture' } : {} }
+  try { const extra = (() => {
+    if (kind === 'query') return { path: RELAY_PATH + '?token=fixture' }
+    if (kind === 'protocol') return { protocol: 'other' }
+    return { headers: (() => {
+    if (kind === 'host') return { Host: 'other.example' }
+    if (kind === 'cookie') return { Cookie: 'fixture=1' }
+    if (kind === 'origin') return { Origin: 'https://fixture.example' }
+    return kind === 'noBearer' ? { Authorization: 'Basic fixture' } : {}
+  })() }
+  })()
     const peer = client(f.port, kind === 'role' ? 'operator' : 'desktop', kind === 'token' ? phone : desktop, extra); expect(await peer.opened).toBe(false); await peer.closed; expect(peer.messages).toHaveLength(0)
   } finally { await f.owner.close() }
 })

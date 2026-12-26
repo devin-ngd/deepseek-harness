@@ -80,9 +80,12 @@ export async function runCreationCipherEmulator(ctx: Context, world: string, cli
     const recentTurns = pagedBriefing ? 27 : 0
     const recentText = (turn: number) => `合成简报之后的第 ${turn - 1} 次跟进已完成。`
     const handoffReceiptText = (index: number) => 'Synthetic workspace grant receipt ' + index
-    const fieldSizeMarkdown = (turn: number) => pagedBriefing && turn <= 3
-      ? '\n\n' + Array.from({ length: turn === 1 ? 9 : 8 }, (_, index) => `[unused-${index}]: https://unused.invalid/` + 'x'.repeat(64256)).join('\n')
-      : ''
+    const fieldSizeMarkdown = (turn: number) => {
+      if (pagedBriefing && turn <= 3) {
+        return '\n\n' + Array.from({ length: turn === 1 ? 9 : 8 }, (_, index) => `[unused-${index}]: https://unused.invalid/` + 'x'.repeat(64256)).join('\n')
+      }
+      return ''
+    }
     if (handoffTitle !== undefined) {
       const session = ctx.sessions.get(baseline.sessionId)
       assert.ok(session)
@@ -144,7 +147,9 @@ export async function runCreationCipherEmulator(ctx: Context, world: string, cli
       page.done = chunk.done
       console.info('WORKSPACE_EARLIER_CHUNK ' + JSON.stringify({ offset: chunk.offset, bytes, done: chunk.done }))
     }
-    cipher = await createWorkspaceCipherFixture(ctx, config.relay, shellIndex, mode === 'workspace' ? { maxChunkBytes, roomTtlMs: 540000,
+    cipher = await createWorkspaceCipherFixture(ctx, config.relay, shellIndex, (() => {
+      if (mode === 'workspace') {
+        return { maxChunkBytes, roomTtlMs: 540000,
       ...(pagedBriefing ? { observeWorkspaceResult } : {}),
       ...(fieldPinnedRead ? { desktopRelayCaps: { maxPlaintextBytes: 1048576, maxFrameBytes: 2097152, maxQueuedBytes: 4194304 }, wireMaxRequestBytes: 1048576 } : {}),
       ...(fixture.nativeWssTls === undefined ? {} : { nativeWssTls: fixture.nativeWssTls }),
@@ -154,7 +159,10 @@ export async function runCreationCipherEmulator(ctx: Context, world: string, cli
       ...(fixture.revocationReview ? { revocationReview: true } : {}),
       ...(fixture.creationAckLoss ? { creationAckLoss: true } : {}),
       ...(fixture.startupTimeline ? { traceWorkspaceRequests: true } : {}),
-      ...(fixture.reconnectReview === true && !pagedBriefing ? { reconnectReview: true } : {}) } : { grantWorkspace: false })
+      ...(fixture.reconnectReview === true && !pagedBriefing ? { reconnectReview: true } : {}) }
+      }
+      return { grantWorkspace: false }
+    })())
     const owner = cipher
     assert.ok(owner.creationOptions.presets.some(row => row.id === 'minimal' && !row.isDefault))
     server.on('request', (request, response) => {
@@ -311,12 +319,15 @@ export async function runCreationCipherEmulator(ctx: Context, world: string, cli
     if (handoffTitle !== undefined && handoffReceiptCount === 0) {
       z.object({ checks: z.object({ nativeWorkspaceReturnedToOtherSession: z.literal(true), nativeOriginalDraftAfterSessionSwitch: z.literal(true) }) }).parse(finish)
     }
-    const handoffViewport = handoffReceiptCount === 0 ? undefined : z.object({ checks: z.object({
+    const handoffViewport = (() => {
+      if (handoffReceiptCount === 0) return undefined
+      return z.object({ checks: z.object({
       nativeBriefingOpenedDirectly: z.literal(true), nativeBriefingReturnedSameSession: z.literal(true),
       nativeHandoffHistoryInitiallyVisible: z.boolean(), nativeHandoffTailInitiallyVisible: z.boolean(),
       nativeHandoffHistoryVisibleAfterRead: z.literal(true), nativeHandoffHistorySwipes: z.number().int().min(0).max(recentTurns === 0 ? 3 : 24),
       ...(recentTurns === 0 ? {} : { nativeHandoffHistoryPaged: z.literal(true) }),
     }) }).parse(finish).checks
+    })()
     if (handoffViewport !== undefined && !handoffViewport.nativeHandoffHistoryInitiallyVisible) {
       assert.ok(handoffViewport.nativeHandoffTailInitiallyVisible && handoffViewport.nativeHandoffHistorySwipes > 0)
     }
@@ -362,10 +373,10 @@ export async function runCreationCipherEmulator(ctx: Context, world: string, cli
       assert.deepEqual(review?.observed(), { reconnects: 1, denials: 0, regranted: false, lostCreationAck: createdId })
       assert.equal(created[0]!.blank, true)
     }
-    assert.equal(ctx.sessionProjections.stateOf(session, 'agentPreset'), 'minimal')
+    assert.equal(ctx.agentPresets.presetForSession(session), 'minimal')
     const selection = (await ctx.sessionController.readModelSelection({ sessionId: createdId })).selected
     assert.deepEqual(selection, action.model); assert.deepEqual(ctx.agentDefaultModel.currentSelection(), before)
-    const events = session.snapshotEvents(), turns = events.filter(event => event.type === 'turn/start').length
+    const events = (await session.readEvents()), turns = events.filter(event => event.type === 'turn/start').length
     assert.equal(turns, verifyDispatch ? 4 : 0)
     if (blankWorkspace) {
       assert.equal(created[0]!.blank, true)

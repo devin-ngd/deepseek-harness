@@ -22,7 +22,10 @@ export class DeviceProductRpc {
   receive(raw: string): void {
     if (this.closed) return
     const value = jsonPayload(JSON.parse(raw)), data = object(value), kind = data.kind
-    const packet = fields(data, kind === 'result' || kind === 'frame' ? ['kind', 'id', 'value'] : kind === 'error' ? ['kind', 'id', 'code'] : ['kind', 'id'])
+    const packet = fields(data, (() => {
+      if (kind === 'result' || kind === 'frame') return ['kind', 'id', 'value']
+      return kind === 'error' ? ['kind', 'id', 'code'] : ['kind', 'id']
+    })())
     if (!['result', 'frame', 'end', 'error'].includes(String(kind)) || typeof packet.id !== 'string') throw new Error('device RPC response denied')
     const pending = this.pending.get(packet.id)
     if (pending !== undefined) {

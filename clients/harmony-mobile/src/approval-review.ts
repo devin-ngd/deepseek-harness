@@ -30,7 +30,11 @@ export class NativeApprovalReview {
   private bound(value: JsonValue): void { if (new TextEncoder().encode(JSON.stringify(value)).byteLength > this.config.maxBytes) throw new TransportError('approval-too-large') }
   /** @returns detached local review; absence or expiry never becomes approval. */
   get view(): { readonly binding: ApprovalBinding | null; readonly state: 'unavailable' | 'pending' | 'expired' | 'reviewed'; readonly review: LocalReview | null } {
-    return { binding: structuredClone(this.current), state: this.closed || this.current === null ? 'unavailable' : this.current.expiresAt <= this.config.clock() ? 'expired' : this.reviewed === null ? 'pending' : 'reviewed', review: this.current !== null && this.current.expiresAt > this.config.clock() && !this.closed ? structuredClone(this.reviewed) : null }
+    return { binding: structuredClone(this.current), state: (() => {
+      if (this.closed || this.current === null) return 'unavailable'
+      if (this.current.expiresAt <= this.config.clock()) return 'expired'
+      return this.reviewed === null ? 'pending' : 'reviewed'
+    })(), review: this.current !== null && this.current.expiresAt > this.config.clock() && !this.closed ? structuredClone(this.reviewed) : null }
   }
   /** @param value - bounded canonical review fields from a future trusted adapter; current legacy approval.list lacks this complete binding and remains display-only. */
   stage(value: JsonValue): void {

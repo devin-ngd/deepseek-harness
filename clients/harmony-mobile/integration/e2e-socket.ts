@@ -39,7 +39,10 @@ export class EncryptedRelayConnection {
           case 'ready': throw new E2EError('not-ready')
           default: return
         }
-      }).catch(error => { const phase = this.phase; if (phase !== 'closed') this.observe(`failure-${phase}:${error instanceof E2EError ? error.code : error instanceof SyntaxError ? 'format' : 'unexpected'}`); this.close() }).finally(() => { this.pending -= copy.byteLength; copy.fill(0) })
+      }).catch(error => { const phase = this.phase; if (phase !== 'closed') this.observe(`failure-${phase}:${(() => {
+        if (error instanceof E2EError) return error.code
+        return error instanceof SyntaxError ? 'format' : 'unexpected'
+      })()}`); this.close() }).finally(() => { this.pending -= copy.byteLength; copy.fill(0) })
     }))
     this.stops.push(bindConnectionLifetime(lifetime, () => this.close()))
   }

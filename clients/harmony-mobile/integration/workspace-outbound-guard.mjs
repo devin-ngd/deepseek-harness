@@ -19,7 +19,11 @@ const originalConnect = net.Socket.prototype.connect
 net.Socket.prototype.connect = function connect(...args) {
   // Node passes either the caller's arguments or an already normalized `[options, callback]` array.
   const first = Array.isArray(args[0]) ? args[0][0] : args[0]
-  const options = first !== null && typeof first === 'object' ? first : typeof first === 'number' ? { port: first, host: typeof args[1] === 'string' ? args[1] : undefined } : { path: first }
+  const options = (() => {
+    if (first !== null && typeof first === 'object') return first;
+    if (typeof first === 'number') return { port: first, host: typeof args[1] === 'string' ? args[1] : undefined };
+    return { path: first };
+  })()
   if (options.path === undefined && !loopback(options.host)) {
     record('socket', options.host + ':' + options.port)
     process.nextTick(() => this.destroy(new Error('connect refused by the acceptance guard: non-loopback network')))

@@ -15,8 +15,12 @@ export function nodeRelaySocket(ws: WebSocket, maxControlFrames: number, applica
   const fail = (reason: RelaySocketFailure) => { endFailure ??= reason; ws.terminate() }
   ws.on('error', error => {
     const code = 'code' in error ? error.code : undefined
-    fail(code === 'WS_ERR_UNSUPPORTED_MESSAGE_LENGTH' || code === 'WS_ERR_UNSUPPORTED_DATA_PAYLOAD_LENGTH' ? 'ws-message-limit'
-      : code === 'WS_ERR_TOO_MANY_BUFFERED_PARTS' ? 'ws-parts-limit' : 'socket-error')
+    fail((() => {
+      if (code === 'WS_ERR_UNSUPPORTED_MESSAGE_LENGTH' || code === 'WS_ERR_UNSUPPORTED_DATA_PAYLOAD_LENGTH') {
+        return 'ws-message-limit'
+      }
+      return code === 'WS_ERR_TOO_MANY_BUFFERED_PARTS' ? 'ws-parts-limit' : 'socket-error'
+    })())
   })
   let controlFrames = 0
   const control = () => { if (++controlFrames > maxControlFrames) fail('control-frame-limit') }
@@ -37,7 +41,10 @@ export function nodeRelaySocket(ws: WebSocket, maxControlFrames: number, applica
     ws.once('close', () => clearInterval(probe))
   }
   return { get bufferedAmount() { return ws.bufferedAmount }, get endFailure() { return endFailure }, onFrame(callback) {
-    const listener = (data: Buffer | ArrayBuffer | Buffer[], binary: boolean) => { const bytes = Array.isArray(data) ? Buffer.concat(data) : data instanceof ArrayBuffer ? new Uint8Array(data) : data; try { callback(bytes, binary) } catch (error) { void error; ws.terminate() } }
+    const listener = (data: Buffer | ArrayBuffer | Buffer[], binary: boolean) => { const bytes = (() => {
+      if (Array.isArray(data)) return Buffer.concat(data)
+      return data instanceof ArrayBuffer ? new Uint8Array(data) : data
+    })(); try { callback(bytes, binary) } catch (error) { void error; ws.terminate() } }
     ws.on('message', listener); return () => { ws.off('message', listener) }
   }, onEnd(callback) { const end = () => { try { callback() } catch (error) { void error; ws.terminate() } }; ws.on('close', end); ws.on('error', end); return () => { ws.off('close', end); ws.off('error', end) } },
     ready: () => { ws.send('{"relay":"ready","v":1}') }, send: bytes => { ws.send(bytes, { binary: applicationBinary }, error => { if (error != null) fail('socket-send-failed') }) }, terminate: () => { ws.terminate() } }

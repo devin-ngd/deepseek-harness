@@ -51,7 +51,10 @@ export class NativeDeviceCore implements ProductConnection {
   private remember(stage: DeviceConnectionStage, category: DeviceConnectionCategory): void { this.firstFailure ??= new DeviceConnectionFailure(stage, category) }
   private controlFact(fact: ControlDiagnostic): void {
     if (this.closed && !this.unexpectedClose || this.failed) return
-    if (fact.startsWith('failure-')) this.remember(this.phase === 'active-channel' ? 'active-channel' : fact.startsWith('failure-identity:') || fact.startsWith('failure-sign:') ? 'identity-read' : 'control-handshake', fact.endsWith(':format') ? 'invalid' : 'refused')
+    if (fact.startsWith('failure-')) this.remember((() => {
+      if (this.phase === 'active-channel') return 'active-channel'
+      return fact.startsWith('failure-identity:') || fact.startsWith('failure-sign:') ? 'identity-read' : 'control-handshake'
+    })(), fact.endsWith(':format') ? 'invalid' : 'refused')
     else if (fact === 'challenge-deadline' || fact === 'trust-deadline') this.remember('control-handshake', 'timeout')
     else if (this.phase === 'active-channel') return
     else if (fact === 'room-validated') this.phase = 'encrypted-handshake'
@@ -60,7 +63,10 @@ export class NativeDeviceCore implements ProductConnection {
   private encryptedFact(fact: E2EDiagnostic): void {
     if (this.closed && !this.unexpectedClose || this.failed) return
     if (fact === 'handshake-deadline') this.remember('encrypted-handshake', 'timeout')
-    else if (fact.startsWith('failure-') || fact === 'frame-budget-rejected') this.remember(this.phase === 'active-channel' ? 'active-channel' : this.phase === 'ticket' ? 'ticket' : 'encrypted-handshake', 'refused')
+    else if (fact.startsWith('failure-') || fact === 'frame-budget-rejected') this.remember((() => {
+      if (this.phase === 'active-channel') return 'active-channel'
+      return this.phase === 'ticket' ? 'ticket' : 'encrypted-handshake'
+    })(), 'refused')
     else if (fact !== 'closed' && this.phase !== 'ticket' && this.phase !== 'active-channel') this.phase = 'encrypted-handshake'
   }
   /** Earlier protocol evidence wins over a later native open or cleanup exception. */

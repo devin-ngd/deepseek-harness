@@ -27,7 +27,10 @@ test('pre-exchange cleanup requires ended child, unchanged exchange set and revo
 test('approval metadata is tied to both the exact plan and complete file inventory without establishing human authority', () => {
   const approved = { schema: 'harmony-phase75-human-approval/1', approved: true, planSha256: 'a'.repeat(64), manifestSha256: 'b'.repeat(64), sourceHumanMessageId: 'synthetic-not-human-approval', scopes: PLAN.confirmationScopes }
   reviewApprovalRecord(approved, approved.planSha256, approved.manifestSha256)
-  for (const key of ['approved', 'planSha256', 'manifestSha256', 'sourceHumanMessageId', 'scopes']) { const value = structuredClone(approved); value[key] = key === 'approved' ? false : key === 'scopes' ? [] : ''; assert.throws(() => reviewApprovalRecord(value, approved.planSha256, approved.manifestSha256)) }
+  for (const key of ['approved', 'planSha256', 'manifestSha256', 'sourceHumanMessageId', 'scopes']) { const value = structuredClone(approved); value[key] = (() => {
+    if (key === 'approved') return false;
+    return key === 'scopes' ? [] : '';
+  })(); assert.throws(() => reviewApprovalRecord(value, approved.planSha256, approved.manifestSha256)) }
 })
 test('historical complete v2 signature and original revoked6 scope validate without issuing a grant', async () => { assert.deepEqual(await reviewPrevious(JSON.stringify(phoneOld), desktop(), now, retainedRaw), old) })
 test('fields-only grant7 successor retains the full grant1, grant3 and grant5 history', () => { assert.equal(reviewNextFields(JSON.stringify(next()), old, now, phoneOld).history.length, 3) })

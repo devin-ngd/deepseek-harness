@@ -53,7 +53,7 @@ export async function routeMaintenanceCli(args: readonly string[]): Promise<void
   const options = new Map<string, string>()
   for (let index = 1; index < args.length; index += 2) { const key = args[index]!, value = args[index + 1]!; if (!['--config', '--public'].includes(key) || options.has(key)) throw new RouteMaintenanceError(true, false); options.set(key, value) }
   if (!options.has('--config') || (action === 'initialize' ? options.has('--public') : !options.has('--public'))) throw new RouteMaintenanceError(true, false)
-  const read = async (path: string) => { const info = await lstat(path); if (!info.isFile() || info.isSymbolicLink() || info.size > 65536) throw new RouteMaintenanceError(true, false); return JSON.parse(await readFile(path, 'utf8')) as unknown }
+  const read = async (path: string): Promise<unknown> => { const info = await lstat(path); if (!info.isFile() || info.isSymbolicLink() || info.size > 65536) throw new RouteMaintenanceError(true, false); return JSON.parse(await readFile(path, 'utf8')) }
   const config = await read(options.get('--config')!), document = options.has('--public') ? await read(options.get('--public')!) : undefined
   let approved = action === 'verify'
   if (!approved) {

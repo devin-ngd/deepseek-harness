@@ -40,11 +40,20 @@ export function prepareConnectionStart({ desktop, phone, clock, deadline, maxDis
       catch (error) { void error; synchronousFailure = true; return Promise.resolve('unknown') }
     }
     const desktopAck = submit(desktop), nextAt = clock(), dispatchSkewMs = nextAt - startedAt
-    const blocked = synchronousFailure ? 'action-outcome-unknown' : signal.aborted ? 'cancelled' : !Number.isFinite(nextAt) ? 'invalid-clock' : nextAt >= deadline ? 'expired' : dispatchSkewMs < 0 || dispatchSkewMs >= maxDispatchSkewMs ? 'dispatch-budget-exceeded' : null
+    const blocked = (() => {
+      if (synchronousFailure) return 'action-outcome-unknown';
+      if (signal.aborted) return 'cancelled';
+      if (!Number.isFinite(nextAt)) return 'invalid-clock';
+      if (nextAt >= deadline) return 'expired';
+      return dispatchSkewMs < 0 || dispatchSkewMs >= maxDispatchSkewMs ? 'dispatch-budget-exceeded' : null;
+    })()
     /** @type {Promise<ActionOutcome>} */
     const phoneAck = blocked === null ? submit(phone) : Promise.resolve('not-issued')
     const [desktopResult, phoneResult] = await Promise.all([desktopAck, phoneAck])
-    const reason = blocked ?? (desktopResult === 'unknown' || phoneResult === 'unknown' ? 'action-outcome-unknown' : signal.aborted ? 'cancelled' : null)
+    const reason = blocked ?? ((() => {
+      if (desktopResult === 'unknown' || phoneResult === 'unknown') return 'action-outcome-unknown';
+      return signal.aborted ? 'cancelled' : null;
+    })())
     return { desktop: desktopResult, phone: phoneResult, reason, dispatchSkewMs }
   }
 }

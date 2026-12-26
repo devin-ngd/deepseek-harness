@@ -16,7 +16,10 @@ for (const scenario of ['ready', 'stalled', 'wifi', 'vpn', 'proxy', 'multiple', 
       },
     }))
     t.mock.method(connection, 'getNetCapabilities', async () => ({
-      bearerTypes: scenario === 'vpn' ? [0, 4] : scenario === 'wifi' ? [1] : [0],
+      bearerTypes: (() => {
+        if (scenario === 'vpn') return [0, 4];
+        return scenario === 'wifi' ? [1] : [0];
+      })(),
     }))
     t.after(() => { delete connection.getDefaultHttpProxy })
     connection.getDefaultHttpProxy = async () => ({ host: scenario === 'proxy' ? 'proxy.example' : '' })
@@ -33,6 +36,9 @@ for (const scenario of ['ready', 'stalled', 'wifi', 'vpn', 'proxy', 'multiple', 
     else assert.equal(await result, scenario !== 'stalled')
     const active = ['ready', 'stalled', 'close'].includes(scenario)
     assert.deepEqual(events, active ? ['bind', { address: { ...target, port: 443 }, timeout: 1000 }, 'close'] : [])
-    assert.deepEqual(connectionMarkers(logs.join('\n')).map(row => row.stage), active ? [scenario === 'stalled' ? 'tcp-unavailable' : 'tcp-ready'] : [])
+    assert.deepEqual(connectionMarkers(logs.join('\n')).map(row => row.stage), (() => {
+      if (active) return [scenario === 'stalled' ? 'tcp-unavailable' : 'tcp-ready'];
+      return [];
+    })())
   })
 }

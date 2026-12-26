@@ -71,7 +71,10 @@ export async function runBudgetedMvpVerification({ desktop, phone, createConnect
     if (start.reason !== null) failure = { code: start.reason, phase: 'connect' }
     else stability = await flow.observeConnection(maxObservationReads)
   } catch (error) {
-    failure = { code: error instanceof MvpFlowError || error instanceof MvpWindowBudgetError ? error.code : messageOptions.signal.aborted ? 'cancelled' : 'verification-failed', ...(error instanceof MvpFlowError ? { effects: error.effects } : {}), phase: error instanceof MvpWindowBudgetError || error instanceof MvpFlowError ? error.phase : phase }
+    failure = { code: (() => {
+      if (error instanceof MvpFlowError || error instanceof MvpWindowBudgetError) return error.code;
+      return messageOptions.signal.aborted ? 'cancelled' : 'verification-failed';
+    })(), ...(error instanceof MvpFlowError ? { effects: error.effects } : {}), phase: error instanceof MvpWindowBudgetError || error instanceof MvpFlowError ? error.phase : phase }
   } finally {
     try { budget?.check('cleanup') } catch (error) { void error; cleanupLate = true }
     try { await cleanup({ connection, desktop, phone, failure, messages, deadline: budget?.plan.deadlines.cleanup }) } catch (error) { void error; cleanupFailure = 'cleanup-unverified' }

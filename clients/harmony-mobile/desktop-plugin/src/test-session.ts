@@ -6,7 +6,8 @@ import type {} from '@deepseek-ai/dsh-commands'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-tools'
 import { NativeToolRegistry } from '@deepseek-ai/dsh-tool-registry-native'
-import { LlmAdapter, LlmError, HarnessError, OfflineReplayCounter, ToolCallId, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
+import { LlmAdapter, LlmError, HarnessError, ToolCallId, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
+import { OfflineReplayCounter } from '@deepseek-ai/dsh-llm/offline-replay'
 import { z } from 'zod'
 import { randomUUID } from 'node:crypto'
 import { id, type SessionId } from '../../src/protocol.ts'
@@ -106,9 +107,14 @@ export async function apply(ctx: Context, request: unknown = { enabled: false })
     const removePreset = await inner.agentPresets.register({ id: policy.presetId, name: policy.presetName, description: 'One new Session; finite synthetic responses; no real model or host tools.', plugins: [] })
     inner.effect(() => removePreset)
     const fresh = new WeakSet<Agent>()
+    const active = new WeakSet<Agent['session']>()
+    const marksActivity = (event: import('@deepseek-ai/dsh-session').SessionEvent) => event.type === 'turn/start' || event.type === 'user/message' || event.type === 'request/header' || event.type === 'model/selection' || event.type === 'agent/inbox/spliced' && event.data.inserted.length > 0
+    inner.on('session/event', (session, event) => {
+      if (marksActivity(event)) active.add(session)
+    }, { prepend: true })
     const bind = (agent: Agent, source: 'creation' | 'selection'): void => {
       if (adapter.run?.agent === agent) return
-      const used = agent.session.snapshotEvents().some(event => event.type === 'turn/start' || event.type === 'user/message' || event.type === 'request/header' || event.type === 'model/selection' || event.type === 'agent/inbox/spliced' && event.data.inserted.length > 0)
+      const used = active.has(agent.session)
       const run = new TestRun(agent, policy)
       if (adapter.run !== undefined || !fresh.has(agent) || used || agent.session.header.origin === 'subagent') { run.closed = true; run.install(); throw new MobileTestError('session-used') }
       try { run.install() } catch (error) { run.closed = true; throw error }
@@ -125,8 +131,11 @@ export async function apply(ctx: Context, request: unknown = { enabled: false })
         }
       })
     }
-    inner.on('agent/created', ({ agent, source }) => {
-      if (source === 'startup') fresh.add(agent)
+    inner.on('agent/created', async ({ agent, source }) => {
+      if (source === 'startup') {
+        if ((await agent.session.readEvents()).some(marksActivity)) active.add(agent.session)
+        fresh.add(agent)
+      }
       if (inner.agentPresets.composedPreset(agent.ctx) === policy.presetId) bind(agent, 'creation')
       return undefined
     }, { prepend: true })

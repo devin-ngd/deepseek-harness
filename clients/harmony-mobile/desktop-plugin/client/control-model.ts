@@ -100,8 +100,10 @@ export class ControlModel {
       if (!route.success || this.offer === undefined || JSON.stringify(route.data.offer) !== JSON.stringify(this.offer)) return this.fail('invalidInput')
       line += ' ' + JSON.stringify(route.data)
     } else if (input !== '') return this.fail('invalidInput')
-    const mutationScope: MutationScope | undefined = command === 'status' || command === 'route-status' || command === 'workspace-status'
-      ? undefined : command.startsWith('workspace-') ? 'workspace' : 'connection'
+    const mutationScope: MutationScope | undefined = (() => {
+      if (command === 'status' || command === 'route-status' || command === 'workspace-status') return undefined
+      return command.startsWith('workspace-') ? 'workspace' : 'connection'
+    })()
     this.busy = true
     this.publish({ phase: 'pending', pending: command, notice: null })
     let reply: CommandResult | undefined

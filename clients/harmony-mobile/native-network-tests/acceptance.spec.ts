@@ -52,7 +52,10 @@ it('approved API26 native app consumes actual DSH fixed replay and original rece
     let record:object={},failure:unknown
     try{record=await report();finalReplayCalls=lab.ctx.llm.getOfflineReplayCounts().replay[0]?.calls??-1;finalPromptCalls=prompt.mock.calls.length}catch(error){failure=error}
     try{await lab.close();records.push({...record,listenerClosed:true})}catch(error){failure??=error}
-    await writeFile(join(parent,'service-final.json'),JSON.stringify({records,realModelCalls:0,uploadCalls:0,closed:failure===undefined,cleanupFailure:failure instanceof Error?failure.message:failure===undefined?null:'unknown'},null,2)+'\n')
+    await writeFile(join(parent,'service-final.json'),JSON.stringify({records,realModelCalls:0,uploadCalls:0,closed:failure===undefined,cleanupFailure:(() => {
+      if (failure instanceof Error) return failure.message
+      return failure===undefined?null:'unknown'
+    })()},null,2)+'\n')
     if(failure!==undefined)throw failure
   }
   expect(mode).toBe('reopen');expect(finalPromptCalls).toBe(0);expect(finalReplayCalls).toBe(0)

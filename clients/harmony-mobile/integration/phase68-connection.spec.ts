@@ -37,8 +37,16 @@ it.each(['foreign', 'http', 'port', 'null', 'browser-metadata', 'browser-site', 
   const relay = createStandaloneRelay({ ...hostConfig, nativeOrigin: 'networkkit-v1' }, {}, () => 1000, () => {}, fixtureSource())
   if (relay === undefined) throw new Error('synthetic relay required')
   await relay.start()
-  const origin = kind === 'foreign' ? 'https://foreign.example' : kind === 'http' ? 'http://' + audience : kind === 'port' ? 'https://' + audience + ':443' : kind === 'null' ? 'null' : 'https://' + audience
-  const headers = { Host: audience, Origin: origin, ...(kind === 'no-native-headers' ? {} : { 'X-DSH-Relay-Pair': kind === 'wrong-pair' ? 'unknown-pair' : pairId, 'X-DSH-Relay-Role': kind === 'desktop-role' ? 'desktop' : 'phone' }), ...(kind === 'browser-metadata' ? { 'Sec-Fetch-Mode': 'websocket' } : {}), ...(kind === 'browser-site' ? { 'Sec-Fetch-Site': 'same-origin' } : {}), ...(kind === 'duplicate-origin' ? { Origin: [origin, origin] } : {}), ...(kind === 'cookie' ? { Cookie: 'fixture=1' } : {}) }
+  const origin = (() => {
+    if (kind === 'foreign') return 'https://foreign.example'
+    if (kind === 'http') return 'http://' + audience
+    if (kind === 'port') return 'https://' + audience + ':443'
+    return kind === 'null' ? 'null' : 'https://' + audience
+  })()
+  const headers = { Host: audience, Origin: origin, ...((() => {
+    if (kind === 'no-native-headers') return {}
+    return { 'X-DSH-Relay-Pair': kind === 'wrong-pair' ? 'unknown-pair' : pairId, 'X-DSH-Relay-Role': kind === 'desktop-role' ? 'desktop' : 'phone' }
+  })()), ...(kind === 'browser-metadata' ? { 'Sec-Fetch-Mode': 'websocket' } : {}), ...(kind === 'browser-site' ? { 'Sec-Fetch-Site': 'same-origin' } : {}), ...(kind === 'duplicate-origin' ? { Origin: [origin, origin] } : {}), ...(kind === 'cookie' ? { Cookie: 'fixture=1' } : {}) }
   const socket = new WebSocket('ws://127.0.0.1:' + relay.port() + RELAY_CONTROL_PATH + (kind === 'query' ? '?x=1' : ''), RELAY_CONTROL_SUBPROTOCOL, { headers })
   socket.on('error', () => {})
   try { const status = await new Promise<number | undefined>(resolve => socket.once('unexpected-response', (_request, response) => { response.resume(); response.once('end', () => resolve(response.statusCode)) })); expect(status).toBe(403) }

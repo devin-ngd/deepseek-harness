@@ -60,7 +60,11 @@ class PairingCommand {
     this.busy = true
     try {
       invocation.signal.throwIfAborted()
-      if (verb === '' || verb === 'status') return { kind: 'success', text: JSON.stringify({ profileId: profile.name, sessionId, state: this.pending === undefined ? 'not-started' : this.pending.activated ? 'transport-started' : this.pending.confirmed === undefined ? 'offered' : 'confirmed', publicResult: this.pending?.confirmed?.result, steps: ['identity-create (only if absent)', 'start <phone public identity JSON>', 'confirm <signed phone reply JSON>', 'connect (after phone and relay are ready)', 'stop'] }) }
+      if (verb === '' || verb === 'status') return { kind: 'success', text: JSON.stringify({ profileId: profile.name, sessionId, state: (() => {
+        if (this.pending === undefined) return 'not-started'
+        if (this.pending.activated) return 'transport-started'
+        return this.pending.confirmed === undefined ? 'offered' : 'confirmed'
+      })(), publicResult: this.pending?.confirmed?.result, steps: ['identity-create (only if absent)', 'start <phone public identity JSON>', 'confirm <signed phone reply JSON>', 'connect (after phone and relay are ready)', 'stop'] }) }
       const protection = new WindowsCurrentUserProtection({ timeoutMs: this.options.identityProtectionTimeoutMs })
       if (verb === 'identity-create') {
         if (this.pending !== undefined || raw !== '' || !await this.approve(invocation, 'Create one protected desktop identity in this profile: ' + this.options.identityAlias + '?')) return { kind: 'error', text: 'Identity creation was not approved.' }

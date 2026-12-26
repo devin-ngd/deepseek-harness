@@ -116,8 +116,11 @@ await writeFile(${JSON.stringify(removalReceipt)}, JSON.stringify({ name }), { f
   const linkCondition = process.env.DSH_HARMONY_WORKSPACE_LINK
   const nativeCache = process.env.DSH_HARMONY_WORKSPACE_CACHE === '1' ? await workspaceCacheFixture('https://workspace.dsh.invalid',
     JSON.parse(await readFile(resolve(import.meta.dirname, '../product.config.json'), 'utf8')).core.workspace.cache) : undefined
-  const link = linkCondition === undefined ? undefined : workspaceLinkFixture(wire, { rttMs: linkCondition === 'slow' ? 80 : 0,
+  const link = (() => {
+    if (linkCondition === undefined) return undefined
+    return workspaceLinkFixture(wire, { rttMs: linkCondition === 'slow' ? 80 : 0,
     bytesPerSecond: linkCondition === 'slow' ? 1048576 : 0, maxPending: 64 })
+  })()
   const transfer = link ?? wire, traffic = () => link?.metrics()
   const timing = { navigationStart: 0, workspaceReadyMs: 0, settingsReadyMs: 0, saveMs: 0 }
   let readyTraffic: ReturnType<typeof traffic>, settingsTraffic: ReturnType<typeof traffic>
@@ -515,9 +518,12 @@ await writeFile(${JSON.stringify(removalReceipt)}, JSON.stringify({ name }), { f
         scopedGatewayWrite: true, unauthorizedSessionUnchanged: true },
       document: { actualGeneratedScript: true, handshake: 'onPageEnd', signals: documentPort.signals, operations: documentPort.operations }, devflow: devflowObserved,
       graphUpdates, graphRetirement: graphUpdates ? { retiredBatches, nativeCacheSdkSubstitute: true, packageRemovalProcessSubstitute: true } : undefined,
-      pluginTarget, measurement: link === undefined ? undefined : { condition: linkCondition, timing, readyTraffic, settingsTraffic,
+      pluginTarget, measurement: (() => {
+        if (link === undefined) return undefined
+        return { condition: linkCondition, timing, readyTraffic, settingsTraffic,
         nativeCache: nativeCache === undefined ? undefined : { coldCache, warmCache, actualEts: true, sdkSubstitute: true, preparationIncluded: true },
-        excluded: ['profile/browser startup', 'encryption and outer RPC envelopes', ...(nativeCache === undefined ? ['native cache'] : []), 'ArkWeb', 'physical phone'] }, carrier: { kind: 'serialized-pull', bytes: carrierBytes + documentPort.metrics().carrierBytes,
+        excluded: ['profile/browser startup', 'encryption and outer RPC envelopes', ...(nativeCache === undefined ? ['native cache'] : []), 'ArkWeb', 'physical phone'] }
+      })(), carrier: { kind: 'serialized-pull', bytes: carrierBytes + documentPort.metrics().carrierBytes,
         maxMessageBytes: Math.max(maxCarrierBytes, documentPort.metrics().maxCarrierBytes) } }, null, 2) + '\n')
   } catch (error) {
     const details = page.getByText('Error details', { exact: true }).first()

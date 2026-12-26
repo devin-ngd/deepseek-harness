@@ -230,7 +230,13 @@ export class DeviceBoundMobileProduct {
       const results = await Promise.allSettled([selectionClosed, channelClosed, attempt?.settled])
       const failure = cause === undefined ? undefined : connection?.failure?.(cause) ?? cause, cleanupFailed = attempt?.cleanupFailed === true || results.some(result => result.status === 'rejected')
       if (cleanupFailed) failure?.cleanupFailed()
-      if (generation === this.generation) { this.state = { state: this.closed ? 'closed' : cleanupFailed ? 'blocked' : 'disconnected', sessions: [], projects: [], manageable: false, selected: null, content: '', error: cleanupFailed ? 'connection-cleanup-failed' : failure === undefined ? '' : 'connection-unavailable', diagnostic: failure?.diagnostic ?? { stage: 'local-stop', category: 'closed', cleanupFailed } }; this.emit() }
+      if (generation === this.generation) { this.state = { state: (() => {
+        if (this.closed) return 'closed'
+        return cleanupFailed ? 'blocked' : 'disconnected'
+      })(), sessions: [], projects: [], manageable: false, selected: null, content: '', error: (() => {
+        if (cleanupFailed) return 'connection-cleanup-failed'
+        return failure === undefined ? '' : 'connection-unavailable'
+      })(), diagnostic: failure?.diagnostic ?? { stage: 'local-stop', category: 'closed', cleanupFailed } }; this.emit() }
       if (cleanupFailed) { this.failed = true; throw new Error('device mobile disconnect cleanup failed') }
     })()
     this.disconnecting = operation

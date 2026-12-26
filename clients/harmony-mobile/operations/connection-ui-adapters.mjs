@@ -124,7 +124,11 @@ export function createDesktopUiAdapter({ sky, submitAndObserve, window, review, 
           if (receipt.failure !== null) throw new DesktopSubmissionError(receipt.failure)
           if (receipt.click !== 'acknowledged' || evidence.verification !== 'verified') throw new DesktopSubmissionError('desktop-submission-unverified')
         }).catch(error => {
-          evidence.failure = error instanceof DesktopSubmissionError ? error.code : signal.aborted ? 'cancelled' : evidence.click === 'unknown' ? 'desktop-click-unknown' : 'desktop-observation-failed'
+          evidence.failure = (() => {
+            if (error instanceof DesktopSubmissionError) return error.code;
+            if (signal.aborted) return 'cancelled';
+            return evidence.click === 'unknown' ? 'desktop-click-unknown' : 'desktop-observation-failed';
+          })()
           throw error
         })
       } }

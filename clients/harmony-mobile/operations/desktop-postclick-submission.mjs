@@ -45,7 +45,11 @@ export function submitDesktopAndObserve({ sky, input, session, labels, maxObserv
     }
     throw new DesktopSubmissionError('desktop-submission-unverified')
   }).catch(error => {
-    receipt.failure = error instanceof DesktopSubmissionError ? error.code : signal.aborted ? 'cancelled' : receipt.click === 'unknown' ? 'desktop-click-unknown' : 'desktop-observation-failed'
+    receipt.failure = (() => {
+      if (error instanceof DesktopSubmissionError) return error.code;
+      if (signal.aborted) return 'cancelled';
+      return receipt.click === 'unknown' ? 'desktop-click-unknown' : 'desktop-observation-failed';
+    })()
     return JSON.stringify(receipt)
   })
 }

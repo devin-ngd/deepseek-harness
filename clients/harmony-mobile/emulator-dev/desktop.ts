@@ -86,7 +86,10 @@ async function startPlugin(ctx: Context, input: unknown): Promise<void> {
       socket.once('close', () => { sockets.delete(socket); upstream.destroy() }); upstream.once('close', () => { sockets.delete(upstream); socket.destroy() })
       socket.on('error', () => upstream.destroy()); upstream.on('error', () => socket.destroy())
       const headers: string[] = []
-      for (let i = 0; i < request.rawHeaders.length; i += 2) { const key = request.rawHeaders[i]!, value = request.rawHeaders[i + 1]!; headers.push(key + ': ' + (key.toLowerCase() === 'host' ? 'localhost' : key.toLowerCase() === 'origin' ? 'https://localhost' : value)) }
+      for (let i = 0; i < request.rawHeaders.length; i += 2) { const key = request.rawHeaders[i]!, value = request.rawHeaders[i + 1]!; headers.push(key + ': ' + ((() => {
+        if (key.toLowerCase() === 'host') return 'localhost'
+        return key.toLowerCase() === 'origin' ? 'https://localhost' : value
+      })())) }
       upstream.write(request.method + ' ' + request.url + ' HTTP/1.1\r\n' + headers.join('\r\n') + '\r\n\r\n'); if (head.length) upstream.write(head)
       socket.pipe(upstream); upstream.pipe(socket)
     })

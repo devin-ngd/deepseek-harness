@@ -134,7 +134,7 @@ export async function runWorkspaceEmulator(ctx: Context, fixture: WorkspaceEmula
       await progress('initial-agent-idle')
       await ctx.agents.get(sessionId)!.whenIdle(); await ctx.sessionPersistence.flush(); assert.equal(replay.count(), 1)
     }
-    const published = ctx.sessions.get(sessionId)!.snapshotEvents().find(event => event.type === 'assistant/message')
+    const published = (await ctx.sessions.get(sessionId)!.readEvents()).find(event => event.type === 'assistant/message')
     const archived = fixture.archiveManagerReview ? (await ctx.sessionController.create({ cwd: world })).sessionId : undefined
     if (archived !== undefined) {
       assert.notEqual(archived, sessionId)
@@ -149,10 +149,16 @@ export async function runWorkspaceEmulator(ctx: Context, fixture: WorkspaceEmula
         ...(fixture.packagedDesktopRelay === undefined ? {} : { packagedDesktopRelay: fixture.packagedDesktopRelay }),
         ...(fixture.archiveManagerReview ? { packagedWorkspaceAccess: true } : {}),
         ...(fixture.nativeWssTls === undefined ? {} : { nativeWssTls: fixture.nativeWssTls }),
-        ...(fixture.standaloneWss === undefined ? {} : { standaloneWss: { ...fixture.standaloneWss,
-          ...(fixture.devflowConflictReview || delayedAdmission || systemIme ? { roomTtlMs } : {}) } }),
+        ...((() => {
+          if (fixture.standaloneWss === undefined) return {}
+          return { standaloneWss: { ...fixture.standaloneWss,
+          ...(fixture.devflowConflictReview || delayedAdmission || systemIme ? { roomTtlMs } : {}) } }
+        })()),
         ...(fixture.admissionReview === undefined && fixture.hostChunkBytes === undefined ? {} : { maxChunkBytes: fixture.hostChunkBytes ?? 524288 }),
-        ...(diskAdmission ? { persistedCatalogRows: 313 } : fixture.admissionReview === 'padded' ? { catalogRows: 313 } : {}),
+        ...((() => {
+          if (diskAdmission) return { persistedCatalogRows: 313 }
+          return fixture.admissionReview === 'padded' ? { catalogRows: 313 } : {}
+        })()),
         ...(delayedAdmission ? { dataOneWayDelayMs: 680 } : {}),
         ...(fieldAdmission ? { desktopRelayCaps: { maxPlaintextBytes: 1048576, maxFrameBytes: 2097152, maxQueuedBytes: 4194304 }, wireMaxRequestBytes: 1048576 } : {}),
         ...(fixture.rpcDiagnostics === true ? { rpcDiagnostics: true } : {}) })
@@ -248,7 +254,10 @@ export async function runWorkspaceEmulator(ctx: Context, fixture: WorkspaceEmula
       assert.equal(plaintextBypassStatus, 403); assert.equal(wrongFixtureTokenStatus, 403)
       await writeFile(join(world, 'carrier-negative.json'), JSON.stringify({ plaintextBypassStatus, wrongFixtureTokenStatus }) + '\n', { flag: 'wx' })
     }
-    await writeFile(join(clientRoot, 'evidence/workspace-emulator-active.json'), JSON.stringify({ world, hostPort: address.port, devicePort: 18082, sessionId, startedAt: new Date().toISOString(), app: 'local.dsh.mobile.workspacecheck', scenario: fixture.panelTargetPackage === undefined ? workflowRun ? 'devflow' : 'rich' : 'plugin-target', panelTargetPackage: fixture.panelTargetPackage, official: fixture.official === true, encryptedCarrier: cipher !== undefined, admissionReview: fixture.admissionReview, rpcDiagnostics: fixture.rpcDiagnostics,
+    await writeFile(join(clientRoot, 'evidence/workspace-emulator-active.json'), JSON.stringify({ world, hostPort: address.port, devicePort: 18082, sessionId, startedAt: new Date().toISOString(), app: 'local.dsh.mobile.workspacecheck', scenario: (() => {
+      if (fixture.panelTargetPackage === undefined) return workflowRun ? 'devflow' : 'rich'
+      return 'plugin-target'
+    })(), panelTargetPackage: fixture.panelTargetPackage, official: fixture.official === true, encryptedCarrier: cipher !== undefined, admissionReview: fixture.admissionReview, rpcDiagnostics: fixture.rpcDiagnostics,
       ...(wss === undefined ? {} : { nativeWss: { hostPort: wss.hostPort, devicePort: wss.devicePort } }), keyboardAttachDiagnostics: fixture.keyboardAttachDiagnostics,
       keyboardPlainFirst: fixture.keyboardPlainFirst, devflowConflictReview: fixture.devflowConflictReview, brickReview: fixture.brickReview,
       archiveManagerReview: fixture.archiveManagerReview, statusFormat: 'immutable-sequence' }, null, 2) + '\n')
@@ -314,7 +323,10 @@ export async function runWorkspaceEmulator(ctx: Context, fixture: WorkspaceEmula
       ? z.object({ themeLayerRemovedOnDisable: z.boolean() }).parse(JSON.parse(await readFile(join(world, 'native-acceptance/brick-settings.json'), 'utf8')))
       : undefined
     const observed = { nativeArkWeb: fixture.panelTargetPackage === undefined || 'actualNativeIndex' in finish && finish.actualNativeIndex === true,
-      carrier: cipherObserved === undefined ? 'test-only HTTP loopback' : cipherObserved.tls ? cipherObserved.carrier : 'native encrypted frames over HTTP loopback',
+      carrier: (() => {
+        if (cipherObserved === undefined) return 'test-only HTTP loopback'
+        return cipherObserved.tls ? cipherObserved.carrier : 'native encrypted frames over HTTP loopback'
+      })(),
       realEncryptedCarrier: cipher !== undefined, cipher: cipherObserved, devflowConflict, ...(fixture.brickReview ? { brickChanges, brickTheme } : {}),
       replayResponses: replay.count(), models: 0, errors, operations, guestProbeRequests, finish }
     await writeFile(join(world, 'observed.json'), JSON.stringify(observed, null, 2) + '\n')

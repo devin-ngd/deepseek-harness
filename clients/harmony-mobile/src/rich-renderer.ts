@@ -51,7 +51,14 @@ export class BrowserRichRenderer {
   async open(mount: MobileRichMount): Promise<boolean> {
     await this.close(); this.mount = mount; this.sequence = 0; this.errorValue = null
     const snapshot = mount.snapshot, m = snapshot.manifest
-    const mismatch = this.policy.rendererVersion !== MOBILE_RENDERER_VERSION ? 'renderer-version-mismatch' : snapshot.protocol !== 'lumina-rich/1' ? 'rich-protocol-mismatch' : !await verifyRichContent(snapshot) ? 'content-hash-mismatch' : null
+    let mismatch
+    if (this.policy.rendererVersion !== MOBILE_RENDERER_VERSION) {
+      mismatch = 'renderer-version-mismatch'
+    } else if (snapshot.protocol !== 'lumina-rich/1') {
+      mismatch = 'rich-protocol-mismatch'
+    } else {
+      mismatch = !await verifyRichContent(snapshot) ? 'content-hash-mismatch' : null
+    }
     this.frame.setAttribute('sandbox', 'allow-scripts allow-forms'); this.frame.setAttribute('referrerpolicy', 'no-referrer')
     if (mismatch !== null) { this.errorValue = mismatch; this.frame.srcdoc = '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;"><p>' + m.fallbackText.replaceAll('&', '&amp;').replaceAll('<', '&lt;') + '</p>'; return false }
     if (this.frame.contentWindow === null) throw new Error('renderer-source-unavailable')

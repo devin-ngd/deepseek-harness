@@ -45,7 +45,10 @@ export function workspacePageDiagnostic(input: Uint8Array | undefined, status: n
     const result = response.data.result
     if (!result.ok) {
       const { code } = result.error
-      const outcome = code === 'remote-access/denied' ? 'scope-denied' : code === 'gateway/bad-request' ? 'bad-request' : 'gateway-error'
+      const outcome = (() => {
+        if (code === 'remote-access/denied') return 'scope-denied'
+        return code === 'gateway/bad-request' ? 'bad-request' : 'gateway-error'
+      })()
       return { outcome, status, bytes }
     }
     if (input === undefined) return unrecognized

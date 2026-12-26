@@ -117,8 +117,11 @@ export class RelayRooms {
   sweep(): void {
     const now = this.clock()
     for (const [key, room] of this.rooms) {
-      const reason = room.plan.expiresAt <= now ? 'expired' : room.peers.size < 2 && room.createdAt + this.limits.pairTimeoutMs <= now ? 'pair-timeout'
-        : room.lastAt + this.limits.idleTimeoutMs <= now ? 'idle-timeout' : undefined
+      const reason = (() => {
+        if (room.plan.expiresAt <= now) return 'expired'
+        if (room.peers.size < 2 && room.createdAt + this.limits.pairTimeoutMs <= now) return 'pair-timeout'
+        return room.lastAt + this.limits.idleTimeoutMs <= now ? 'idle-timeout' : undefined
+      })()
       if (reason !== undefined) { try { this.drop(key, { reason }) } catch (error) { void error; this.failed = true } }
     }
     if (this.failed) throw new RelayError('closed')

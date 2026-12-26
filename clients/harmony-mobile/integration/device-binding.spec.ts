@@ -1139,7 +1139,7 @@ it('paired startup reuses saved devices after retired windows and reconnects wit
   const f = await fixture('paired-startup'), sockets: WebSocket[] = [], audit: string[] = []
   let app: NativeDeviceProductFacade | undefined, relay: RelayApplication | undefined, stop: (() => Promise<void>) | undefined, routes: DeviceRouteOwner | undefined
   const follow = vi.spyOn(NativeDeviceCore.prototype, 'follow')
-  const historyPages = vi.spyOn(f.ctx.sessionController, 'page')
+  const historyPages = vi.spyOn(f.ctx.sessionController, 'events')
   try {
     const binding = await f.bind(), pairId = deviceRelayPairId(binding), published = await publicRouteFixture(f, binding)
     routes = routesFor(f, 'retired-personal-window')
@@ -1224,7 +1224,7 @@ it.each(['fixed', 'discovery'] as const)('saved LAN pairing with %s reads a Sess
   const f = await fixture('paired-lan-' + mode)
   const catalog = vi.spyOn(DeviceBoundProfileChannel.prototype, 'catalog')
   const olderReads = vi.spyOn(DeviceBoundProfileChannel.prototype, 'history')
-  const historyPages = vi.spyOn(f.ctx.sessionController, 'page')
+  const historyPages = vi.spyOn(f.ctx.sessionController, 'events')
   const cacheFrames = vi.spyOn(DeviceSessionHistory.prototype, 'expand')
   const mountRich = vi.spyOn(f.ctx.richInline, 'mount')
   let app: NativeDeviceProductFacade | undefined, stop: (() => Promise<void>) | undefined

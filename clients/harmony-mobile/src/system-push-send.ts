@@ -17,8 +17,18 @@ export const ATTENTION_PUSH_CONTENT = {
   question: (): SystemPushContent => ({ title: 'DSH 需要回答', body: 'Agent 提了一个问题，点击返回 DSH 回答。', ttl: 300 }),
   /** @param kind - terminal classification; `completed`, `cancelled` and `error` get distinct titles, every other ending reads as ended-without-completion. */
   ended: (kind: AttentionEndKind): SystemPushContent => ({
-    title: kind === 'completed' ? 'DSH 任务已完成' : kind === 'cancelled' ? 'DSH 任务已取消' : kind === 'error' ? 'DSH 任务出错' : kind === 'interrupted' ? 'DSH 任务被中断' : kind === 'blocked' ? 'DSH 任务被阻止' : kind === 'max-tokens' ? 'DSH 任务达到输出上限' : 'DSH 任务已结束',
-    body: kind === 'completed' ? '点击返回 DSH 查看。' : kind === 'error' ? '本轮以错误结束，点击返回 DSH 查看详情。' : '本轮未正常完成，点击返回 DSH 查看。', ttl: 300,
+    title: (() => {
+      if (kind === 'completed') return 'DSH 任务已完成'
+      if (kind === 'cancelled') return 'DSH 任务已取消'
+      if (kind === 'error') return 'DSH 任务出错'
+      if (kind === 'interrupted') return 'DSH 任务被中断'
+      if (kind === 'blocked') return 'DSH 任务被阻止'
+      return kind === 'max-tokens' ? 'DSH 任务达到输出上限' : 'DSH 任务已结束'
+    })(),
+    body: (() => {
+      if (kind === 'completed') return '点击返回 DSH 查看。'
+      return kind === 'error' ? '本轮以错误结束，点击返回 DSH 查看详情。' : '本轮未正常完成，点击返回 DSH 查看。'
+    })(), ttl: 300,
   }),
 } as const
 /** Terminal attention kinds the fixed copy distinguishes; mirrors the projection's `AttentionEnd` kinds. */
@@ -57,7 +67,10 @@ export async function sendSystemPush(target: SystemPushTarget, deviceToken: stri
   } catch (error) { void error; return { kind: 'unconfirmed' } }
   if (!response.ok) return { kind: 'http', status: response.status }
   const result = await response.json() as { code?: unknown } | null
-  return typeof result?.code === 'string' && /^\d{8}$/.test(result.code) ? (result.code === '80000000' ? { kind: 'accepted' } : { kind: 'code', code: result.code }) : { kind: 'unconfirmed' }
+  if (typeof result?.code === 'string' && /^\d{8}$/.test(result.code)) {
+    return (result.code === '80000000' ? { kind: 'accepted' } : { kind: 'code', code: result.code })
+  }
+  return { kind: 'unconfirmed' }
 }
 
 /** @param outcome - fixed smoke outcome. @returns user-facing sentence without request data. */

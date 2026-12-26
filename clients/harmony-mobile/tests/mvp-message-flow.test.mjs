@@ -131,7 +131,10 @@ test('cancellation waits for the original input call and then prevents any send'
 
 for (const stop of ['cancel', 'deadline', 'stale']) test(stop + ' during the final claim prevents click', async () => {
   const f = mvpFixture({ journal(method, key, s) { if (method === 'claim' && key === 'send1') { if (stop === 'cancel') f.controller.abort(); else s.now += stop === 'deadline' ? 10000 : 500 } } })
-  await failure(f, stop === 'cancel' ? 'cancelled' : stop === 'deadline' ? 'deadline' : 'stale-observation')
+  await failure(f, (() => {
+    if (stop === 'cancel') return 'cancelled';
+    return stop === 'deadline' ? 'deadline' : 'stale-observation';
+  })())
   assert.equal(f.sends(), 0)
 })
 

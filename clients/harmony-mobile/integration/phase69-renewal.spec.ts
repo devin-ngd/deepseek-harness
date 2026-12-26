@@ -32,7 +32,10 @@ it('expired boot retains the exact predecessor; explicit signed continuation pre
   const reopened = product(f.saved()); await reopened.app.boot(); expect(reopened.app.view.pairing).toBe('paired'); expect(reopened.counts()).toEqual({ writes: 0, sockets: 0 }); await reopened.app.close()
 })
 it.each(['same-pair', 'old-epoch', 'host', 'key', 'session', 'operations', 'history', 'signature', 'digest', 'unsigned', 'local-tombstone', 'corrupt-file'])('continuation denies %s without replacing retained public data', async (kind: string) => {
-  const old = legacy(), initial = kind === 'local-tombstone' ? JSON.stringify({ ...old, revoked: true }) : kind === 'corrupt-file' ? '{' : JSON.stringify(old), f = product(initial), next = await successor(old)
+  const old = legacy(), initial = (() => {
+    if (kind === 'local-tombstone') return JSON.stringify({ ...old, revoked: true })
+    return kind === 'corrupt-file' ? '{' : JSON.stringify(old)
+  })(), f = product(initial), next = await successor(old)
   switch (kind) { case 'same-pair': next.record.paired.pairId = old.paired.pairId; break; case 'old-epoch': next.record.paired.grant.epoch = 1; break; case 'host': next.record.paired.audience = 'other.example'; break; case 'key': next.record.desktopPublicSpki = phoneKey.publicSpki; break; case 'session': next.record.paired.grant.sessions = [id<'SessionId'>('foreign')]; break; case 'operations': next.record.paired.grant.operations = ['task.submit']; break; case 'history': next.history[0]!.record.identityAlias = 'changed'; break; case 'signature': next.signature = 'AA'; break; case 'digest': next.previousDigest = '0'.repeat(64); next.signature = Buffer.from(await desktopKey.sign(publicTrustRenewalBytes(next))).toString('base64url'); break }
   await f.app.boot(); await expect(f.app.pairOrResume(f.authority, JSON.stringify(kind === 'unsigned' ? next.record : next), true)).rejects.toThrow(); expect(f.saved()).toBe(initial); expect(f.counts()).toEqual({ writes: 0, sockets: 0 }); await f.app.close()
 })

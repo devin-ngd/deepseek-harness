@@ -71,7 +71,7 @@ export async function createControlPanelHost(world: string, onQuestion: (session
       verify: async () => {
         assert.equal(await storage.read(), bindingBefore)
         assert.deepEqual(await ctx.credentials.readRecord(credentialKey('harmony-desktop-identity', alias)), identityBefore)
-        for (const sid of ['panel-empty', 'panel-second']) assert.equal(ctx.sessions.get(id<'SessionId'>(sid))!.snapshotEvents().filter(event => event.type === 'turn/start').length, 0)
+        for (const sid of ['panel-empty', 'panel-second']) assert.equal((await ctx.sessions.get(id<'SessionId'>(sid))!.readEvents()).filter(event => event.type === 'turn/start').length, 0)
         ctx.llm.assertZeroRealCalls()
         return { syntheticBindingUnchanged: true, syntheticIdentityUnchanged: true, modelTurns: 0, stoppedMounts }
       },

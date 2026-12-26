@@ -135,7 +135,10 @@ it.each(['invalid-json','truncated-json','unknown-required','cursor-gap','cursor
     expect(client.model.resume.relayCursor).toBe(reset.relayCursor+advances)
     expect(client.model.view.cursor).toBe(Number(object(reset.payload).cursor)+advances)
     if(fault==='unknown-required')expect(client.model.view.notices).toContain('required-event-unsupported')
-    else expect(client.failure).toMatchObject({code:fault==='truncated-json'?'truncated-frame':fault==='invalid-json'?'invalid-frame':fault})
+    else expect(client.failure).toMatchObject({code:(() => {
+      if (fault==='truncated-json') return 'truncated-frame'
+      return fault==='invalid-json'?'invalid-frame':fault
+    })()})
   }finally{await client.close();const outcome=await finishNativeReplayLab(lab);expect(outcome.realCalls).toBe(0);expect(outcome.replay[0]?.calls).toBe(0)}
 })
 

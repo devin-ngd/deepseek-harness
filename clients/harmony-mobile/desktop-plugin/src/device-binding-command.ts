@@ -146,8 +146,11 @@ class DeviceCommand {
     })
     const trust = { pairId: route === undefined ? deviceRelayPairId(record) : id<'harmony-relay-pair'>(route.offer.routeId), epoch: route?.offer.routeEpoch ?? record.epoch, role: 'desktop' as const, audience: record.audience, credentialId: id<'harmony-device-credential'>(record.desktopCredentialId), expiresAt: route?.offer.expiresAt ?? Date.now() + this.options.routingTtlMs }
     const selection = route === undefined ? { paired: record } : { route }
-    const historyPage = this.options.historyPage === undefined ? undefined : { ...spec.snapshot, maxMessages: this.options.historyPage.maxMessages,
+    const historyPage = (() => {
+      if (this.options.historyPage === undefined) return undefined
+      return { ...spec.snapshot, maxMessages: this.options.historyPage.maxMessages,
       targetBytes: this.options.historyPage.targetBytes, ...(this.options.historyPage.turnWindow === undefined ? {} : { turnWindow: this.options.historyPage.turnWindow }) }
+    })()
     const openRelay = () => openDesktopWssPorts(this.options.wss, trust, prepared.signer, record.phonePublicSpki)
     const openLan = async (lan: NonNullable<DeviceCommandOptions['lan']>) => {
       const ports = await openDesktopLanPorts(lan, this.options.wss, trust, prepared.signer, record.phonePublicSpki)
@@ -238,7 +241,14 @@ class DeviceCommand {
     try {
       invocation.signal.throwIfAborted()
       if (stopping) await this.cancelWorkspaceApproval()
-      if (verb === 'status' && raw === '') { const store = this.prepared?.storage ?? new CredentialDeviceBindingStorage(this.ctx, this.options.desktopId, this.options.deviceId), value = await store.read(), record = value === null ? null : deviceBindingSchema.parse(JSON.parse(value)); return result(record?.revoked ? 'revoked' : this.product !== undefined ? this.relay?.terminalState === undefined ? 'transport-started' : 'transport-' + this.relay.terminalState : this.offered ? 'offered' : record === null ? 'not-bound' : 'bound') }
+      if (verb === 'status' && raw === '') { const store = this.prepared?.storage ?? new CredentialDeviceBindingStorage(this.ctx, this.options.desktopId, this.options.deviceId), value = await store.read(), record = value === null ? null : deviceBindingSchema.parse(JSON.parse(value)); return result((() => {
+        if (record?.revoked) return 'revoked'
+        if (this.product !== undefined) {
+          return this.relay?.terminalState === undefined ? 'transport-started' : 'transport-' + this.relay.terminalState
+        }
+        if (this.offered) return 'offered'
+        return record === null ? 'not-bound' : 'bound'
+      })()) }
       if (['workspace-status', 'workspace-allow', 'workspace-remember', 'workspace-stop'].includes(verb) && raw === '') {
         const consent = this.workspaceConsent
         if (this.options.workspace === undefined || consent === undefined) return { kind: 'error', text: 'Standard workspace is not enabled in this deployment.' }
@@ -308,13 +318,18 @@ class DeviceCommand {
         const connectionMode = this.options.connectionMode
         const gatewaySupported = typeof this.ctx.typertGateway.registerRemoteEventParticipant === 'function'
         const interactionEnabled = connectionMode === 'paired' && gatewaySupported && bound && consent.matchesBinding
-        const recommendedAction = !bound ? '请先在飞简与桌面之间完成配对。'
-          : connectionMode !== 'paired' ? '请将桌面连接模式切换为 paired。'
-            : !gatewaySupported ? '请更新桌面 Host 后再开启手机交互。'
-              : !consent.matchesBinding ? '请在桌面根会话执行 /' + this.options.commandName + ' interaction-allow，并点击 Allow。'
+        const recommendedAction = (() => {
+          if (!bound) return '请先在飞简与桌面之间完成配对。'
+          if (connectionMode !== 'paired') return '请将桌面连接模式切换为 paired。'
+          if (!gatewaySupported) return '请更新桌面 Host 后再开启手机交互。'
+          return !consent.matchesBinding ? '请在桌面根会话执行 /' + this.options.commandName + ' interaction-allow，并点击 Allow。'
                 : '手机交互授权已开启，无需操作。'
+        })()
         return result('interaction-status', { interactionEnabled, connectionMode, gatewaySupported,
-          binding: { bound, state: revoked ? 'revoked' : bound ? 'bound' : 'not-bound', revoked, epoch: record?.epoch ?? null },
+          binding: { bound, state: (() => {
+            if (revoked) return 'revoked'
+            return bound ? 'bound' : 'not-bound'
+          })(), revoked, epoch: record?.epoch ?? null },
           consent, lastPoll: this.lastInteractionPoll, recommendedAction,
         })
       }

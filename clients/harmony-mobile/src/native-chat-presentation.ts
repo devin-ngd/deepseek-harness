@@ -33,10 +33,16 @@ function assistantRow(group: readonly MessageView[], mountedMessageId: string | 
   )).filter(text => text.trim() !== '').join('\n\n')
   const fallback = rich?.rich.flatMap(reference => reference.fallback === 'rich-block-pending' ? [] : [reference.fallback]).join('\n\n') ?? ''
   const richPending = !processActive && rich !== undefined && !richMounted && fallback === ''
-  const text = answer === undefined || richMounted ? '' : rich === undefined ? textOf(answer) : fallback
+  const text = (() => {
+    if (answer === undefined || richMounted) return ''
+    return rich === undefined ? textOf(answer) : fallback
+  })()
   return {
     id: (answer ?? last).id, seq: group[0]!.seq, role: 'assistant', text,
-    ...(processText === '' ? {} : { processKey: last.turn === undefined ? last.id : 'turn-' + last.turn, processText }),
+    ...((() => {
+      if (processText === '') return {}
+      return { processKey: last.turn === undefined ? last.id : 'turn-' + last.turn, processText }
+    })()),
     ...(processActive ? { processActive: true } : {}),
     ...(richMounted ? { richMounted: true } : {}),
     ...(richPending ? { richPending: true } : {}),

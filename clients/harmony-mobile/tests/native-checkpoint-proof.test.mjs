@@ -12,7 +12,10 @@ const delivery={commandId:'command-9',receivedBytes:512,deliveredBytes:512,ended
 const decoded={probe:'follow-decoded',commandId:'command-9',kind:'reset',instance:'instance',relayCursor:5,payloadSha256:'a'.repeat(64)}
 const admitted={probe:'follow-admitted',commandId:'command-9',instance:'instance',relayCursor:5,domainCursor:13,liveTextBytes:Buffer.byteLength(expected),liveTextSha256:sha256,connection:'connected',readOnly:false}
 const published={sessionId:'session',messageId:'native-live-session',text:expected,connection:'connected',readOnly:false,task:'cancelled'}
-const log=(parts=[delivery,decoded,admitted,published])=>parts.map(value=>((value===delivery?'DSH native byte delivery: ':value===published?'DSH native live message admitted: ':'DSH native follow diagnostic: ')+JSON.stringify(value))).join('\n')
+const log=(parts=[delivery,decoded,admitted,published])=>parts.map(value=>(((() => {
+  if (value===delivery) return 'DSH native byte delivery: ';
+  return value===published?'DSH native live message admitted: ':'DSH native follow diagnostic: ';
+})())+JSON.stringify(value))).join('\n')
 const list={attributes:{type:'List',visible:'true',bounds:'[48,835][1032,1044]'}}
 const text={attributes:{type:'Text',id:'dsh-message-native-live-session',text:expected,originalText:expected,visible:'true',bounds:'[48,880][1032,1000]'}}
 const task={attributes:{type:'Text',id:'dsh-task-state',text:'演示已取消',visible:'true'}},state={task:'cancelled',taskText:'演示已取消'}

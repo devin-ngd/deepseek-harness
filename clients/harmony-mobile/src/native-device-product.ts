@@ -123,7 +123,10 @@ export class NativeDeviceProductFacade {
     if (view.state !== 'connected') this.stopCatalog()
     if (view.state === 'connected' && view.selected !== null && view.content !== '') this.offline = undefined
     const offline = this.offline
-    const session = offline === undefined ? view.content === '' ? {} : JSON.parse(view.content) : this.offlineContent(offline)
+    const session = (() => {
+      if (offline === undefined) return view.content === '' ? {} : JSON.parse(view.content)
+      return this.offlineContent(offline)
+    })()
     const offlineAvailable = this.cachedRows.length > 0
     this.publish(JSON.stringify({ ...session, pairing: 'paired', connectionDiagnostic: deviceConnectionDiagnosticText(view.diagnostic), connection: view.state === 'connected' ? 'connected' : view.state, error: view.error || this.catalogError || session.error || '', projects: view.state === 'connected' ? view.projects : [], manageable: view.state === 'connected' && view.manageable, sessions: view.state === 'connected' ? view.sessions : this.cachedRows, offlineAvailable, selected: offline?.sessionId ?? view.selected?.sessionId ?? '', task: session.task ?? 'idle', readOnly: session.readOnly ?? true, messages: session.messages ?? [], liveText: session.liveText ?? '', richJson: session.richJson ?? '' }))
     if (view.state !== 'connected' && offline === undefined && this.offlineRestore === undefined && !this.closed && !this.revoked

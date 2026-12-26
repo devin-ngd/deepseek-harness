@@ -11,8 +11,11 @@ it.each(['corrupt-json', 'invalid-record', 'foreign-version', 'wrong-key', 'miss
   const world = join(parent, 'journal-' + failure); await mkdir(join(world, 'state'), { recursive: true })
   const value = { desktopId: 'phase3-desktop', deviceId: 'phase3-phone', sessionId: 'phase3-session', requestId: 'pending',
     fingerprint: '{}', state: failure === 'invalid-record' ? 'silently-forgotten' : 'submitting' }
-  const body = failure === 'corrupt-json' ? '{ interrupted' : JSON.stringify({ unit: { name: 'harmony_mobile_lab', version: failure === 'foreign-version' ? 2 : 1 },
+  const body = (() => {
+    if (failure === 'corrupt-json') return '{ interrupted'
+    return JSON.stringify({ unit: { name: 'harmony_mobile_lab', version: failure === 'foreign-version' ? 2 : 1 },
     global: null, tables: { admissions: { [failure === 'wrong-key' ? 'foreign/key' : 'phase3-session/pending']: value }, checkpoints: {} } })
+  })()
   const file = join(world, 'state', 'harmony_mobile_lab.json')
   if (failure !== 'missing-file') await writeFile(file, body)
   const ctx = await sourceComposition(world)

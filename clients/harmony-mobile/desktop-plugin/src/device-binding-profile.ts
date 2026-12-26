@@ -204,7 +204,7 @@ export class DeviceBoundProfileChannel {
       while (true) {
         readSignal.throwIfAborted()
         const turnWindow = policy.turnWindow === undefined ? undefined : { ...policy.turnWindow, minMessages: Math.min(policy.turnWindow.minMessages, maxMessages) }
-        const { records, hasMore } = await this.ctx.sessionController.page({ address, beforeSeq, throughSeq, maxMessages,
+        const { records, hasMore } = await this.ctx.sessionController.events({ address, beforeSeq, throughSeq, maxMessages,
           ...(turnWindow === undefined ? {} : { turnWindow }) }, readSignal)
         readSignal.throwIfAborted()
         if (peer !== this.peer) throw new LinkError('scope-denied')

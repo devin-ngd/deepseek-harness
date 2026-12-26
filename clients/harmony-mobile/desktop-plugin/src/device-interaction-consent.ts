@@ -44,8 +44,12 @@ export class DeviceInteractionConsent {
       valid: grant !== undefined,
       matchesBinding,
       validity: grant === undefined ? 'none' : 'until-revoked',
-      reason: value === undefined ? 'missing' : grant === undefined ? 'malformed' : signature === undefined ? 'not-bound'
-        : matchesBinding ? 'granted' : 'signature-mismatch',
+      reason: (() => {
+        if (value === undefined) return 'missing'
+        if (grant === undefined) return 'malformed'
+        if (signature === undefined) return 'not-bound'
+        return matchesBinding ? 'granted' : 'signature-mismatch'
+      })(),
     }
   }
 

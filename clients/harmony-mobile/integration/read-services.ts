@@ -11,10 +11,10 @@ export function realReadPorts(ctx: Context): ReadServicePorts {
   return {
     projects: async signal => { signal.throwIfAborted(); return ctx.workspaceRegistry.list().map(row => ({ workspaceId: row.id, title: row.title, path: row.path, sessionIds: row.sessionIds, createdAt: row.createdAt, updatedAt: row.updatedAt })) },
     sessions: signal => ctx.sessionController.list({}, signal),
-    history: (request, signal) => ctx.sessionController.page(request, signal),
+    history: (request, signal) => ctx.sessionController.events(request, signal),
     image: (ref, signal) => ctx.attachments.readImage(ref, signal),
     imageReference: async (selection, signal) => {
-      const page = await ctx.sessionController.page({ address: { kind: 'session', sessionId: selection.sessionId }, throughSeq: selection.throughSeq, beforeSeq: selection.messageSeq + 1, maxMessages: 1 }, signal)
+      const page = await ctx.sessionController.events({ address: { kind: 'session', sessionId: selection.sessionId }, throughSeq: selection.throughSeq, beforeSeq: selection.messageSeq + 1, maxMessages: 1 }, signal)
       for (const record of page.records) {
         const event = record.event; if (event.seq !== selection.messageSeq || !['user/message', 'assistant/message'].includes(event.type)) continue
         const data = object(event.data), message = event.type === 'user/message' ? data : object(data.message)

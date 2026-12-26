@@ -21,11 +21,14 @@ export function deviceCommandFailure(error: unknown, aborted: boolean): string {
   const storage = new Set(['profile-denied', 'blocked', 'read-unavailable', 'ambiguous-namespace', 'namespace-changed', 'invalid-record', 'persistence-unknown', 'history-capacity', 'compare-conflict'])
   const links = new Set(['mock-only', 'invalid-packet', 'protocol-mismatch', 'scope-denied', 'revoked', 'grant-expired', 'request-expired', 'id-conflict', 'unknown-outcome', 'stale-mount', 'desktop-offline', 'phone-suspended', 'transport-lost', 'resync-needed', 'queue-full', 'closed', 'approval-expired', 'read-disabled', 'read-expired'])
   const journals = new Set(['journal-already-exists', 'journal-recovery-invalid'])
-  const code = aborted ? 'cancelled'
-    : failure instanceof DesktopIdentityError && identities.has(failure.code) ? 'identity-' + failure.code
-      : failure instanceof DeviceRouteStorageError && storage.has(failure.code) ? 'route-storage-' + failure.code
-        : failure instanceof ProfileJournalError && journals.has(failure.code) ? failure.code
-          : failure instanceof LinkError && links.has(failure.code) ? 'link-' + failure.code
-            : failure instanceof TypeError ? 'type-error' : failure instanceof SyntaxError ? 'syntax-error' : 'unclassified-failure'
+  const code = (() => {
+    if (aborted) return 'cancelled'
+    if (failure instanceof DesktopIdentityError && identities.has(failure.code)) return 'identity-' + failure.code
+    if (failure instanceof DeviceRouteStorageError && storage.has(failure.code)) return 'route-storage-' + failure.code
+    if (failure instanceof ProfileJournalError && journals.has(failure.code)) return failure.code
+    if (failure instanceof LinkError && links.has(failure.code)) return 'link-' + failure.code
+    if (failure instanceof TypeError) return 'type-error'
+    return failure instanceof SyntaxError ? 'syntax-error' : 'unclassified-failure'
+  })()
   return 'Device operation failed [' + (stages.has(stage) ? stage : 'operation') + '/' + code + ']' + (cleanupFailed ? ' [cleanup-failed]' : '') + '. Preserve original identities and public history. Inspect local binding and route state before repeating writes; relay revocation remains separately owned.'
 }

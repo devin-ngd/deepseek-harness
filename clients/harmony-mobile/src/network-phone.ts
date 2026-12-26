@@ -74,8 +74,10 @@ export class ByteNetworkPhone {
     return { config, controller, close: () => { clearTimeout(timer); signal?.removeEventListener('abort', onAbort); this.lifetimes.delete(controller) } }
   }
   private failure(error: unknown, signal: AbortSignal): TransportError {
-    const value = signal.aborted && signal.reason instanceof TransportError ? signal.reason
-      : error instanceof TransportError ? error : new TransportError('transport-lost', { cause: error })
+    const value = (() => {
+      if (signal.aborted && signal.reason instanceof TransportError) return signal.reason
+      return error instanceof TransportError ? error : new TransportError('transport-lost', { cause: error })
+    })()
     if (!this.closed) this.stateValue = { ...this.stateValue, connection: error instanceof RemoteRequestError ? 'connected' : 'disconnected', error: value.code }
     return value
   }

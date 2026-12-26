@@ -96,10 +96,12 @@ export function resolveProfileCapabilities(advertisement: ProfileAdvertisement |
   const resolutions = new Map<ProfileCapability, CapabilityResolution>()
   for (const capability of PROFILE_CAPABILITIES) {
     const expected = requirements.capabilities[capability], actual = advertisement.capabilities[capability]
-    const result: CapabilityResolution = expected === undefined ? { enabled: false, reason: 'capability-not-requested' }
-      : actual === undefined ? { enabled: false, reason: 'capability-missing' }
-      : actual !== expected.revision ? { enabled: false, reason: 'capability-version' }
+    const result: CapabilityResolution = (() => {
+      if (expected === undefined) return { enabled: false, reason: 'capability-not-requested' }
+      if (actual === undefined) return { enabled: false, reason: 'capability-missing' }
+      return actual !== expected.revision ? { enabled: false, reason: 'capability-version' }
       : { enabled: true, revision: actual }
+    })()
     if (!result.enabled && expected?.required) throw new ProfileBindingError(result.reason, capability)
     resolutions.set(capability, result)
   }

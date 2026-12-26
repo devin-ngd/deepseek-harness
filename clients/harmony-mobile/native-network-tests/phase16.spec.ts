@@ -53,7 +53,10 @@ it('second approved API26 round owns exactly four synthetic responses and servic
     let result:object={},failure:unknown
     try{result=await report()}catch(error){failure=error}
     try{await lab.close();records.push({...result,listenerClosed:true})}catch(error){failure??=error}
-    await writeFile(join(parent,'service-final.json'),JSON.stringify({records,realModelCalls:0,uploadCalls:0,closed:failure===undefined,cleanupFailure:failure instanceof Error?failure.message:failure===undefined?null:'unknown'},null,2)+'\n')
+    await writeFile(join(parent,'service-final.json'),JSON.stringify({records,realModelCalls:0,uploadCalls:0,closed:failure===undefined,cleanupFailure:(() => {
+      if (failure instanceof Error) return failure.message
+      return failure===undefined?null:'unknown'
+    })()},null,2)+'\n')
     if(failure!==undefined)throw failure
   }
 },2400000)

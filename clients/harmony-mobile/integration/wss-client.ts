@@ -23,7 +23,10 @@ export function dialApprovedWss(plan: WssDialPlan): RelaySocket {
     rejectUnauthorized: true, followRedirects: false, perMessageDeflate: false, handshakeTimeout: plan.handshakeTimeoutMs, maxPayload: plan.maxFrameBytes })
   ws.on('error', () => { ws.terminate() })
   return { get bufferedAmount() { return ws.bufferedAmount }, onFrame(callback) {
-    const listener = (data: Buffer | ArrayBuffer | Buffer[], binary: boolean) => { const bytes = Array.isArray(data) ? Buffer.concat(data) : data instanceof ArrayBuffer ? new Uint8Array(data) : data; callback(bytes, binary) }
+    const listener = (data: Buffer | ArrayBuffer | Buffer[], binary: boolean) => { const bytes = (() => {
+      if (Array.isArray(data)) return Buffer.concat(data)
+      return data instanceof ArrayBuffer ? new Uint8Array(data) : data
+    })(); callback(bytes, binary) }
     ws.on('message', listener); return () => { ws.off('message', listener) }
   }, onEnd(callback) { ws.on('close', callback); ws.on('error', callback); return () => { ws.off('close', callback); ws.off('error', callback) } },
     ready: () => { throw new Error('client cannot issue relay readiness') }, send: bytes => {

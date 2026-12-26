@@ -18,6 +18,16 @@ export class DeviceConnectionFailure extends Error {
   get diagnostic(): DeviceConnectionDiagnostic { return { stage: this.stage, category: this.category, cleanupFailed: this.cleanup } }
 }
 /** Preserve an earlier typed failure and its private cause; never inspect arbitrary error properties. */
-export function deviceConnectionFailure(error: unknown, stage: DeviceConnectionStage, category: DeviceConnectionCategory = 'unavailable'): DeviceConnectionFailure { if (error instanceof DeviceConnectionFailure) return error; const safe = error instanceof TransportError ? error.code === 'timeout' ? 'timeout' : error.code === 'closed' ? 'closed' : error.code === 'scope-denied' ? 'refused' : category : error instanceof SyntaxError ? 'invalid' : category; return new DeviceConnectionFailure(stage, safe, error) }
+export function deviceConnectionFailure(error: unknown, stage: DeviceConnectionStage, category: DeviceConnectionCategory = 'unavailable'): DeviceConnectionFailure { if (error instanceof DeviceConnectionFailure) return error; const safe = (() => {
+  if (error instanceof TransportError) {
+    return (() => {
+  if (error.code === 'timeout') return 'timeout'
+  if (error.code === 'closed') return 'closed'
+  return error.code === 'scope-denied' ? 'refused' : category
+})()
+  }
+  return error instanceof SyntaxError ? 'invalid' : category
+})(); return new DeviceConnectionFailure(stage, safe, error) }
 /** Only reviewed literals are emitted, even if a caller supplies an invalid runtime object. */
-export function deviceConnectionDiagnosticText(value: DeviceConnectionDiagnostic | undefined): string { return value === undefined || !stages.includes(value.stage) || !categories.includes(value.category) ? '' : value.stage + '/' + value.category + (value.cleanupFailed === true ? ' / cleanup-failed' : '') }
+export function deviceConnectionDiagnosticText(value: DeviceConnectionDiagnostic | undefined): string { if (value === undefined || !stages.includes(value.stage) || !categories.includes(value.category)) return ''
+return value.stage + '/' + value.category + (value.cleanupFailed === true ? ' / cleanup-failed' : '') }

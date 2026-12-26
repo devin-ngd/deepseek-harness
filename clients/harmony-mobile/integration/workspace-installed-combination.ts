@@ -121,7 +121,7 @@ async function devflow(ctx: Context, sessionId: SessionId, replay: Awaited<Retur
 }
 async function rich(ctx: Context, sessionId: SessionId, replay: Awaited<ReturnType<typeof installWorkspaceRichReplay>>, invoke: Invoke, reopen?: () => Promise<void>) {
   await prompt(ctx, sessionId, 'installed-rich-form'); assert.equal(replay.count(), 1)
-  const message = ctx.sessions.get(sessionId)!.snapshotEvents().find(event => event.type === 'assistant/message'); assert.ok(message?.type === 'assistant/message')
+  const message = (await ctx.sessions.get(sessionId)!.readEvents()).find(event => event.type === 'assistant/message'); assert.ok(message?.type === 'assistant/message')
   const owner = { sessionId, messageId: message.data.message.id, blockId: authoredBlockId(message.data.message.id, installedForm.key) }
   const mount = mountSchema.parse(await invoke('richInline', 'mount', owner)), request = { sessionId, mountId: mount.mountId }
   const snapshot = async () => snapshotSchema.parse(await invoke('richInline', 'snapshot', request))
@@ -300,7 +300,7 @@ async function traceWorkspace(ctx: Context, world: string, mobileStage: string, 
             const next = createUserMessage({ content: [{ type: 'text', text: 'Synthetic tail' }], source: { kind: 'user' } })
             stored.append('user/message', next, { surfaceOp: 'append' })
             await ctx.sessionPersistence.flush()
-            const tail = stored.snapshotEvents().findLast(event => event.type === 'user/message')
+            const tail = (await stored.readEvents()).findLast(event => event.type === 'user/message')
             assert.ok(tail)
             const request = { address: { kind: 'session', sessionId }, throughSeq: tail.seq, beforeSeq: tail.seq, maxMessages: 50 }
             const page = await invoke('session', 'page', request)
@@ -557,7 +557,10 @@ export function apply(ctx: Context): void {
             assert.equal(scenario, 'native-cipher-devflow')
             assert.equal(staged.pluginActionScenario, 'archive')
           } else {
-            assert.equal(staged.pluginActionScenario, scenario === 'native-cipher-devflow' ? 'devflow' : scenario === 'native-cipher-official' ? 'rich' : undefined)
+            assert.equal(staged.pluginActionScenario, (() => {
+              if (scenario === 'native-cipher-devflow') return 'devflow'
+              return scenario === 'native-cipher-official' ? 'rich' : undefined
+            })())
           }
         }
         if (staged.richImeDraft !== undefined) assert.ok(scenario === 'native-cipher-official' && staged.pluginActionScenario === 'rich' && pluginActionHostChunkBytes !== undefined)
@@ -586,9 +589,13 @@ export function apply(ctx: Context): void {
           const expected = z.string().parse(process.env.DSH_HARMONY_WORKSPACE_OFFICIAL_CLIENT)
           assert.equal(resolve(ctx.clientModules.clientPath('@deepseek-ai/dsh-experimental-client-ui-cot-translation')!), resolve(expected))
         }
-        const observed = scenario.startsWith('native-cipher-creation')
-          ? await runCreationCipherEmulator(ctx, world, clientRoot, join(mobile.stage, 'workspace-shell/index.html'), staged.fixtureConfiguration,
-            scenario === 'native-cipher-creation-workspace' ? 'workspace' : scenario === 'native-cipher-creation-work' ? 'work' : 'create',
+        let observed
+        if (scenario.startsWith('native-cipher-creation')) {
+          observed = await runCreationCipherEmulator(ctx, world, clientRoot, join(mobile.stage, 'workspace-shell/index.html'), staged.fixtureConfiguration,
+            (() => {
+              if (scenario === 'native-cipher-creation-workspace') return 'workspace'
+              return scenario === 'native-cipher-creation-work' ? 'work' : 'create'
+            })(),
             { ...(packagedDesktopRelay === undefined ? {} : { packagedDesktopRelay }), ...(panelTarget === undefined ? {} : { panelTargetPackage: panelTarget.name }),
               ...(nativeWssTls === undefined ? {} : { nativeWssTls }), ...(standaloneWss === undefined ? {} : { standaloneWss }),
               ...(packages.some(item => item.name === 'dsh-workspace-boot-fault-fixture') ? { pluginBootFault: true } : {}),
@@ -606,7 +613,8 @@ export function apply(ctx: Context): void {
               ...(creationDispatchHostChunkBytes === undefined ? {} : { creationDispatchHostChunkBytes }),
               ...(process.env.DSH_HARMONY_WORKSPACE_INITIAL_SELECTION_SOURCE === '1' ? { sourceWorkspaceAccess: true } : {}),
               ...(staged.creationAckLoss === true ? { creationAckLoss: true } : {}) })
-          : await runWorkspaceEmulator(ctx, {
+        } else {
+          observed = await runWorkspaceEmulator(ctx, {
             world, clientRoot, shellIndex: join(mobile.stage, 'workspace-shell/index.html'), fixtureConfiguration: staged.fixtureConfiguration,
             workflowRun: scenario.endsWith('devflow'), encrypted: scenario.startsWith('native-cipher-'), official: scenario === 'native-cipher-official',
             keyboardDiagnostics: staged.keyboardDiagnostics === true, keyboardAttachDiagnostics: staged.keyboardAttachDiagnostics === true,
@@ -623,6 +631,7 @@ export function apply(ctx: Context): void {
             ...(admission === undefined ? {} : { admissionReview: admission }),
             ...(panelTarget === undefined ? {} : { panelTargetPackage: panelTarget.name }),
           })
+        }
         await writeFile(join(world, 'probe.json'), JSON.stringify({ passed: true, scenario, installedServices: true, packagesLoaded: packages.map(item => item.name), connectionPackageOverridden: false, native: observed, realModels: 0, dailyProfile: false }, null, 2) + '\n')
         return
       }
@@ -663,7 +672,10 @@ export function apply(ctx: Context): void {
         assert.equal(after.effective.mode, 'direct'); assert.ok(after.revision > before.revision)
         await assert.rejects(invoke('devflowToolbox', 'panelGet', { sessionId: deniedSession }), error => error instanceof Error && 'code' in error && (error.code === 'devflow/denied' || error.code === 'remote-access/denied'))
         const selected = await ctx.sessionController.readModelSelection({ sessionId })
-        assert.equal((await ctx.sessionController.compareAndSelectModel({ sessionId, expectedSelectionRevision: selected.selectionRevision, selection: { provider: scenario === 'devflow' ? 'workspace-replay' : scenario === 'rich' ? 'workspace-rich-replay' : 'installed-combination-replay', model: 'main' } })).applied, true)
+        assert.equal((await ctx.sessionController.compareAndSelectModel({ sessionId, expectedSelectionRevision: selected.selectionRevision, selection: { provider: (() => {
+          if (scenario === 'devflow') return 'workspace-replay'
+          return scenario === 'rich' ? 'workspace-rich-replay' : 'installed-combination-replay'
+        })(), model: 'main' } })).applied, true)
         let details: object = {}
         if (scenario === 'composition') {
           const invokeOwner: Invoke = (namespace, method, request) => ctx.typertGateway.invoke({ namespace, method, args: { request }, peer: ctx.connection.browserPeer, signal: controller.signal })

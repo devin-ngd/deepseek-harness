@@ -147,9 +147,14 @@ export async function createWorkspaceCipherFixture(parent: Context, policy: Pair
     }, clock, scheduler)
     const diagnosticFaults: Array<{ failure: 'host-rejected' | 'timeout'; cancelled: boolean; elapsedMs: number }> = []
     let diagnosticError = WorkspaceError
-    const standalone = fixture.standaloneWss === undefined ? undefined : await startWorkspaceStandaloneWss(record, desktopPolicy, scheduler, {
+    let standalone
+    if (fixture.standaloneWss === undefined) {
+      standalone = undefined
+    } else {
+      standalone = await startWorkspaceStandaloneWss(record, desktopPolicy, scheduler, {
       ...fixture.standaloneWss, ...(fixture.dataOneWayDelayMs === undefined ? {} : { desktopDataOneWayDelayMs: fixture.dataOneWayDelayMs }),
     })
+    }
     const relay = standalone === undefined ? new WorkspaceMemoryRelay(record, policy, clock, scheduler, { challengeTtlMs: 10000, roomTtlMs: fixture.roomTtlMs ?? 300000 }, fixture.dataOneWayDelayMs) : undefined
     if (standalone !== undefined) stops.push(standalone.close)
     if (relay !== undefined) stops.push(() => relay.close())
@@ -363,7 +368,10 @@ export async function createWorkspaceCipherFixture(parent: Context, policy: Pair
         ...(wss === undefined ? {} : { nativeWss: wss.observed }),
         ...(standalone === undefined ? {} : { standaloneWss: standalone.observed(), standaloneControlFrameLimit: fixture.standaloneWss?.maxControlFrames }),
         ...(standalone?.dataDelay === undefined ? {} : { standaloneDataDelay: standalone.dataDelay() }),
-        carrier: standalone !== undefined ? 'independent sealed relay with TLS loopback' : wss === undefined ? 'opaque frames over HTTP loopback' : 'native WSS on loopback with desktop memory port', sentFrames, receivedFrames, receivedBytes, desktopState: desktop?.terminalState ?? 'active' }),
+        carrier: (() => {
+          if (standalone !== undefined) return 'independent sealed relay with TLS loopback'
+          return wss === undefined ? 'opaque frames over HTTP loopback' : 'native WSS on loopback with desktop memory port'
+        })(), sentFrames, receivedFrames, receivedBytes, desktopState: desktop?.terminalState ?? 'active' }),
       close,
     }
   } catch (error) { await close(); throw error }

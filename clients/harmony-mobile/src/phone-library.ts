@@ -137,7 +137,10 @@ export class MessageWindow {
   update(messages: readonly MessageView[]): { readonly rows: readonly MessageView[]; readonly anchor: { readonly id: string; readonly offset: number } | null; readonly anchorMissing: boolean; readonly total: number } {
     const ids = new Set(messages.map(row => row.id)); if (ids.size !== messages.length) throw new TransportError('read-conflict')
     const index = this.anchor === null ? -1 : messages.findIndex(row => row.id === this.anchor!.id), missing = this.anchor !== null && index === -1
-    this.start = this.tail ? Math.max(0, messages.length - this.maxRows) : index >= 0 ? index : Math.min(this.start, Math.max(0, messages.length - this.maxRows))
+    this.start = (() => {
+      if (this.tail) return Math.max(0, messages.length - this.maxRows)
+      return index >= 0 ? index : Math.min(this.start, Math.max(0, messages.length - this.maxRows))
+    })()
     this.rows = messages.slice(this.start, this.start + this.maxRows)
     return { rows: structuredClone(this.rows), anchor: missing ? null : this.anchor, anchorMissing: missing, total: messages.length }
   }

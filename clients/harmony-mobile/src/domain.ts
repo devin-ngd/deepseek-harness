@@ -118,7 +118,10 @@ export function decodeDomain(value: JsonValue, owner: SessionId, limits: DomainL
   if (frame.type === 'assistant-stream') {
     keys(frame, ['type', 'frame'])
     const live = object(frame.frame); integer(live.revision); string(live.attemptId, 128)
-    keys(live, live.type === 'start' ? ['type', 'attemptId', 'revision', 'startedAfterSeq', 'turn', 'step'] : live.type === 'chunk' ? ['type', 'attemptId', 'revision', 'index', 'time', 'chunk'] : ['type', 'attemptId', 'revision', 'index', 'outcome'])
+    keys(live, (() => {
+      if (live.type === 'start') return ['type', 'attemptId', 'revision', 'startedAfterSeq', 'turn', 'step']
+      return live.type === 'chunk' ? ['type', 'attemptId', 'revision', 'index', 'time', 'chunk'] : ['type', 'attemptId', 'revision', 'index', 'outcome']
+    })())
     if (live.type === 'start') { integer(live.startedAfterSeq, -1); integer(live.turn, 1); integer(live.step, 1) }
     else if (live.type === 'chunk') { integer(live.index); integer(live.time); validateChunk(live.chunk!, limits) }
     else if (live.type === 'end') { integer(live.index); const outcome = object(live.outcome); if (outcome.kind === 'committed') { integer(outcome.seq); if (!['assistant/message', 'assistant/attempt'].includes(String(outcome.eventType))) throw new TransportError('domain-invalid') } else if (outcome.kind !== 'abandoned') throw new TransportError('domain-invalid') }
@@ -195,4 +198,5 @@ export function decodeRich(value: JsonValue, owner: { readonly sessionId: Sessio
     draft: draft(snapshot.draft), archivedDrafts: snapshot.archivedDrafts.map(draft), actions, files: snapshot.files.map(candidate => { const f = object(candidate); if (f.purpose !== 'agent-input' || !/^[a-f0-9]{64}$/.test(string(f.sha256, 64))) throw new TransportError('domain-invalid'); return { grantId: id<'rich-inline-file-grant'>(string(f.grantId, 128)), assetId: string(f.assetId, 128), sha256: string(f.sha256, 64), displayName: string(f.displayName, 4096), sizeBytes: integer(f.sizeBytes), purpose: 'agent-input' } }) }
 }
 /** @param failure - validated failure JSON. @returns display text with the desktop's AUTH suppression rule; UI Chat imports would merge incompatible Host/Client programs. */
-export function failureView(failure: JsonValue): string { const value = object(failure); return value.code === 'AUTH' ? '' : typeof value.message === 'string' ? value.message : 'desktop-failure' }
+export function failureView(failure: JsonValue): string { const value = object(failure); if (value.code === 'AUTH') return ''
+return typeof value.message === 'string' ? value.message : 'desktop-failure' }

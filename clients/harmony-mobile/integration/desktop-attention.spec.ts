@@ -68,7 +68,10 @@ it('turn ids may repeat across prompts; durable seq still reports each ending on
 it('a completion held in the quiet window is cancelled by an automatic continuation, and released otherwise', () => {
   const timers = new Set<() => void>()
   const held: unknown[] = []
-  const settle = { ms: 8000, setTimer: (callback: () => void) => { timers.add(callback); return 0 as unknown as ReturnType<typeof setTimeout> }, onHeld: (events: unknown) => { held.push(events) } }
+  const settle = { ms: 8000, setTimer: (callback: () => void) => { timers.add(callback)
+    const timer = setTimeout(callback, 8000)
+    clearTimeout(timer)
+    return timer }, onHeld: (events: unknown) => { held.push(events) } }
   // Goal auto-continue: completion then an immediate next turn reports nothing for the intermediate round.
   const continuing = new AttentionProjection(SessionId('attention-goal'), settle)
   continuing.apply(event(1, 'turn/start', { turn: 1 }))

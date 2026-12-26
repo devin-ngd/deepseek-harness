@@ -23,7 +23,10 @@ export class CredentialDeviceBindingStorage implements DeviceBindingStorage {
   private parse(record: CredentialRecord | undefined) {
     if (record === undefined) return null
     if (record.kind !== 'grant') throw new Error('device binding storage record denied')
-    const value = envelope.parse(record.payload), records = value.state === 'ready' ? [...value.history, value.current] : [...value.history, ...(value.previous === null ? [] : [value.previous]), value.next]
+    const value = envelope.parse(record.payload), records = (() => {
+      if (value.state === 'ready') return [...value.history, value.current]
+      return [...value.history, ...(value.previous === null ? [] : [value.previous]), value.next]
+    })()
     if (records.some(record => record.desktopId !== this.desktopId || record.profileId !== 'desktop' || record.deviceId !== this.deviceId)) throw new Error('device binding storage identity denied')
     for (let n = 1; n < records.length; n++) {
       const previous = records[n - 1]!, current = records[n]!

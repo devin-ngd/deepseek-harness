@@ -27,7 +27,10 @@ export function apply(host: Context): void {
   const lifetime = new AbortController()
   let running: Promise<void> | undefined
   host.effect(() => host.appReady!.onReady(() => {
-    const selected = process.env.DSH_HARMONY_OFFLINE_PROFILE === 'restart-four-v1' ? restartFixture(host, lifetime.signal) : process.env.DSH_HARMONY_OFFLINE_PROFILE === 'paired-four-v1' ? fieldJourney(host, lifetime.signal) : journey(host.profileContext.home, lifetime.signal)
+    const selected = (() => {
+      if (process.env.DSH_HARMONY_OFFLINE_PROFILE === 'restart-four-v1') return restartFixture(host, lifetime.signal)
+      return process.env.DSH_HARMONY_OFFLINE_PROFILE === 'paired-four-v1' ? fieldJourney(host, lifetime.signal) : journey(host.profileContext.home, lifetime.signal)
+    })()
     running = selected.then(() => host.appExit!(0), async error => { await writeFile(join(host.profileContext.home, 'failure.json'), JSON.stringify({ code: 'fixed-offline-journey-failed', messages: failureMessages(error), stack: error instanceof Error ? error.stack : undefined }, null, 2) + '\n'); host.logger('harmony-replay').error('fixed offline journey failed; isolated state retained'); host.appExit!(1) })
   }))
   host.effect(() => async () => { lifetime.abort(); await running })
@@ -63,7 +66,7 @@ export async function journey(home: string, signal: AbortSignal): Promise<void> 
       const task = { sessionId, requestId: 'fixed-task', text: 'Show the fixed replay mobile forms.' }
       assert.deepEqual(await phone.request('task.submit', task), await phone.request('task.submit', task))
       await ctx.agents.get(sessionId)!.whenIdle(); await phone.sync(sessionId)
-      const event = ctx.sessions.get(sessionId)!.snapshotEvents().find(event => event.type === 'assistant/message')
+      const event = (await ctx.sessions.get(sessionId)!.readEvents()).find(event => event.type === 'assistant/message')
       if (event?.type !== 'assistant/message') throw new Error('fixed assistant publication missing')
       const scope = { sessionId, messageId: event.data.message.id, blockId: authoredBlockId(event.data.message.id, 'phone-form'), guestProtocol: 'lumina-rich/1' as const }
       const mounted = await phone.request('rich.mount', scope)
@@ -80,7 +83,7 @@ export async function journey(home: string, signal: AbortSignal): Promise<void> 
       await until(() => access(replay.readyFile).then(() => true, error => { if (error.code !== 'ENOENT') throw error; return false }), signal)
       await phone.request('session.cancel', { sessionId }); await ctx.agents.get(sessionId)!.whenIdle()
       replay.handle.assertConsumed(); ctx.llm.assertOfflineReplayConsumed(); ctx.llm.assertZeroRealCalls(); assert.equal(uploads, 0); await ctx.sessionPersistence.flush()
-      const events = ctx.sessions.get(sessionId)!.snapshotEvents(), original = events.filter(event => event.type === 'user/message' && event.data.source.kind === 'user' && 'rpcId' in event.data.source && event.data.source.rpcId === task.requestId).length
+      const events = (await ctx.sessions.get(sessionId)!.readEvents()), original = events.filter(event => event.type === 'user/message' && event.data.source.kind === 'user' && 'rpcId' in event.data.source && event.data.source.rpcId === task.requestId).length
       assert.equal(original, 1)
       await writeFile(join(home, 'result.json'), JSON.stringify({ schema: 'harmony-source-replay-profile/1', profile: 'harmony-mobile-replay', blankHome: true, realServices: true, desktopDispatches: original, replayCalls: 4, realModels: 0, uploads, liveStreamFrames: pump.seen.filter(frame => frame.type === 'assistant-stream').length, richCompleted: true, historicalStatus: true, cancellation: true, grants: 'synthetic fixture only', networkListeners: 0, phoneOrArkWebQualified: false }, null, 2) + '\n')
       replay.handle.dispose()

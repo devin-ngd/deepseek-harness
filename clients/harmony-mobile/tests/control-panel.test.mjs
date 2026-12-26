@@ -18,7 +18,12 @@ async function ready(respond){const f=fixture(respond);await f.model.run('status
 test('construction is inert and only fixed commands enter the original command API',async()=>{const f=fixture();assert.deepEqual(f.calls,[]);assert.equal(await f.model.run('revoke'),false);assert.equal(await f.model.run('connect'),false);await f.model.run('status');assert.deepEqual(f.calls,['/harmony-device status']);assert.equal(f.model.source.getSnapshot().publicState,'bound')})
 
 test('workspace permission controls preserve connection state and require an explicit local allow request',async()=>{
- const f=fixture(async line=>line.endsWith('workspace-status')||line.endsWith('workspace-stop')?success('workspace-disabled',{enabled:false,expiresAt:null}):line.endsWith('workspace-allow')?success('workspace-enabled',{enabled:true,expiresAt:Date.now()+60000}):success('bound'))
+ const f=fixture(async line=>{
+   if (line.endsWith('workspace-status')||line.endsWith('workspace-stop')) {
+     return success('workspace-disabled',{enabled:false,expiresAt:null});
+   }
+   return line.endsWith('workspace-allow')?success('workspace-enabled',{enabled:true,expiresAt:Date.now()+60000}):success('bound');
+ })
  await f.model.run('status');assert.equal(await f.model.run('workspace-allow'),false)
  await f.model.run('workspace-status');assert.equal(f.model.source.getSnapshot().publicState,'bound')
  assert.equal(await f.model.run('workspace-allow'),true);assert.equal(f.model.source.getSnapshot().workspaceState,'workspace-enabled')
@@ -97,7 +102,10 @@ test('stopping only the workspace grant preserves connection uncertainty', async
 })
 test('busy locks duplicate clicks before dispatch and snapshot identity remains stable between changes',async()=>{let settle;const f=fixture(()=>new Promise(resolve=>{settle=resolve}));const original=f.model.source.getSnapshot();assert.equal(original,f.model.source.getSnapshot());const request=f.model.run('status');assert.equal(f.model.source.getSnapshot().phase,'pending');assert.deepEqual(f.model.source.getSnapshot().allowed,[]);assert.equal(await f.model.run('status'),false);assert.equal(f.calls.length,1);settle(success('bound'));assert.equal(await request,true)})
 test('normal confirmation cancellation is not replaced or automatically retried',async()=>{const f=await ready(async line=>line.endsWith('status')?success('bound'):({kind:'error',text:'cancelled private-token-secret'}));assert.equal(await f.model.run('route-start'),false);assert.equal(f.calls.length,2);assert.equal(f.model.source.getSnapshot().firstFailure,'rejected');assert.equal(f.model.source.getSnapshot().uncertain,true);assert.equal(await f.model.run('route-start'),false);assert.equal(f.calls.length,2);assert.equal(JSON.stringify(f.model.source.getSnapshot()).includes('private-token-secret'),false)})
-test('public reply must match this exact offer; unknown or secret fields never dispatch',async()=>{const f=await ready(async line=>line.endsWith('status')?success('bound'):line.endsWith('route-start')?success('route-offered',offer):success('route-ready',route));await f.model.run('route-start');for(const input of ['bad-json',JSON.stringify({...route,token:'secret'}),JSON.stringify({...route,offer:{...offer,routeId:'foreign-route'}}),'x'.repeat(16385)])assert.equal(await f.model.run('route-confirm',input),false);assert.equal(f.calls.length,2);assert.equal(await f.model.run('route-confirm',JSON.stringify(route)),true);assert.equal(f.calls.at(-1),'/harmony-device route-confirm '+JSON.stringify(route));assert.equal(await f.model.run('route-confirm',JSON.stringify(route)),false)})
+test('public reply must match this exact offer; unknown or secret fields never dispatch',async()=>{const f=await ready(async line=>{
+  if (line.endsWith('status')) return success('bound');
+  return line.endsWith('route-start')?success('route-offered',offer):success('route-ready',route);
+});await f.model.run('route-start');for(const input of ['bad-json',JSON.stringify({...route,token:'secret'}),JSON.stringify({...route,offer:{...offer,routeId:'foreign-route'}}),'x'.repeat(16385)])assert.equal(await f.model.run('route-confirm',input),false);assert.equal(f.calls.length,2);assert.equal(await f.model.run('route-confirm',JSON.stringify(route)),true);assert.equal(f.calls.at(-1),'/harmony-device route-confirm '+JSON.stringify(route));assert.equal(await f.model.run('route-confirm',JSON.stringify(route)),false)})
 test('connect and reconnect remain distinct explicit requests and do not change the reply payload',async()=>{const f=await ready(async line=>line.endsWith('status')?success('route-ready',route):success('transport-started'));await f.model.run('connect');assert.equal(await f.model.run('connect'),false);assert.equal(f.model.source.getSnapshot().allowed.includes('reconnect'),true);await f.model.run('reconnect');assert.deepEqual(f.calls,['/harmony-device status','/harmony-device connect','/harmony-device reconnect'])})
 test('request uncertainty locks mutations even after status; cleanup failure cannot replace first cause',async()=>{let stopFails=true;const f=await ready(async line=>{if(line.endsWith('connect'))throw Error('secret-token');if(line.endsWith('stop'))return stopFails?{kind:'error',text:'secret cleanup'}:success('stopped');return success('route-ready',route)});await f.model.run('connect');assert.equal(f.model.source.getSnapshot().uncertain,true);await f.model.run('status');assert.equal(await f.model.run('connect'),false);await f.model.run('stop');assert.equal(f.model.source.getSnapshot().firstFailure,'unknown');assert.equal(JSON.stringify(f.model.source.getSnapshot()).includes('secret'),false);stopFails=false;await f.model.run('stop');assert.equal(f.model.source.getSnapshot().uncertain,false);assert.equal(f.model.source.getSnapshot().firstFailure,'unknown')})
 test('foreign profile, foreign Session, unknown fields and oversized output cannot appear',async()=>{for(const value of [{profileId:'other',sessionId:sid,state:'bound'},{profileId:'desktop',sessionId:'unrelated-private-session',state:'bound'},{profileId:'desktop',sessionId:sid,state:'bound',token:'secret'}]){const f=fixture(async()=>({kind:'success',text:JSON.stringify(value)}));assert.equal(await f.model.run('status'),false);assert.equal(f.model.source.getSnapshot().publicText,'');assert.equal(f.model.source.getSnapshot().notice,'unavailable')}const f=fixture(async()=>({kind:'success',text:'secret'.repeat(10000)}));await f.model.run('status');assert.equal(f.model.source.getSnapshot().publicText,'')})
@@ -136,9 +144,13 @@ test('built settings panel renders the reported deadline and localized expiry gu
 })
 test('built settings panel offers saved connection only after a fresh paired status', async () => {
  const f = await browserFixture(async (sessionId, line) => {
-  const result = line.endsWith('workspace-status') ? success('workspace-enabled', { enabled: true, expiresAt: 5000 }, sessionId)
-   : line.endsWith('stop') ? success('stopped', undefined, sessionId)
-   : { kind: 'success', text: JSON.stringify({ profileId: 'desktop', sessionId, state: 'bound', savedConnectionReady: true }) }
+  const result = (() => {
+    if (line.endsWith('workspace-status')) {
+      return success('workspace-enabled', { enabled: true, expiresAt: 5000 }, sessionId);
+    }
+    return line.endsWith('stop') ? success('stopped', undefined, sessionId)
+   : { kind: 'success', text: JSON.stringify({ profileId: 'desktop', sessionId, state: 'bound', savedConnectionReady: true }) };
+  })()
   return { ok: true, value: { result } }
  })
  try {
