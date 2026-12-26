@@ -99,7 +99,10 @@ export function richCopyText(element: HTMLElement): string {
     if (node.nodeType === Node.TEXT_NODE) {
       const text = node.textContent ?? ''
       const literal = /^(pre|pre-wrap|break-spaces)$/u.test(whitespace)
-      append(literal ? text : whitespace === 'pre-line' ? text.replace(/[^\S\n]+/gu, ' ') : text.replace(/\s+/gu, ' '), literal)
+      append((() => {
+        if (literal) return text
+        return whitespace === 'pre-line' ? text.replace(/[^\S\n]+/gu, ' ') : text.replace(/\s+/gu, ' ')
+      })(), literal)
       return
     }
     if (!(node instanceof HTMLElement)) return

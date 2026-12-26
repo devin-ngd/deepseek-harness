@@ -128,7 +128,10 @@ export function installRichActions(labels: DesktopRichCopyLabels & { menu: Deskt
       if (richExternalUrl(href) !== undefined || href.startsWith('#')) add(labels.menu.openLink, async () => { await openLink(href) })
       add(labels.menu.copyLink, async () => { await copy(href) })
     }
-    const image = region instanceof HTMLImageElement ? region : region.dataset.richCopy === 'image' ? region.querySelector('img') : null
+    const image = (() => {
+      if (region instanceof HTMLImageElement) return region
+      return region.dataset.richCopy === 'image' ? region.querySelector('img') : null
+    })()
     if (selection === undefined && (image !== null || region.dataset.richCopy === 'image')) {
       add(labels.image, async () => {
         const ok = await write({ kind: 'image', data: image?.complete && image.naturalWidth > 0 ? image.currentSrc : '' })
@@ -222,8 +225,11 @@ export function installRichActions(labels: DesktopRichCopyLabels & { menu: Deskt
     const index = buttons.findIndex(button => button === shadow.activeElement)
     if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
       event.preventDefault()
-      const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
-        : (index + (event.key === 'ArrowUp' ? -1 : 1) + buttons.length) % buttons.length
+      const next = (() => {
+        if (event.key === 'Home') return 0
+        if (event.key === 'End') return buttons.length - 1
+        return (index + (event.key === 'ArrowUp' ? -1 : 1) + buttons.length) % buttons.length
+      })()
       buttons[next]?.focus()
     }
     if (event.key === 'Tab') hide()

@@ -1,5 +1,6 @@
 /** Electron Node-mode child lifecycle for the shared Web application. */
 
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import { spawn, type ChildProcess, type Serializable } from 'node:child_process'
 import { DesktopParentAuthentication } from './parent-authentication.ts'
 import { join } from 'node:path'
@@ -375,7 +376,9 @@ export class DesktopHostProcess {
    */
   async readIndexInjections(): Promise<readonly unknown[]> {
     const response = await this.control({ type: 'index-injections' }, 10_000, 'desktop boot: plugin inspection timed out', 'desktop boot')
-    if (response.type !== 'index-injections') throw new Error('desktop boot: Host answered with a different control response')
+    if (response.type !== 'index-injections') {
+      throw new HarnessError('desktop boot: Host answered with a different control response', 'DESKTOP_HOST_RESPONSE_MISMATCH')
+    }
     return response.injections
   }
 

@@ -54,8 +54,10 @@ export function installRichCopy(labels: DesktopRichCopyLabels, write: (value: De
   const allowed = (target: HTMLElement): boolean => !target.closest('[data-rich-copy="off"],[data-rich-copy-ignore],[aria-hidden="true"],[hidden],[inert]')
     && getComputedStyle(target).visibility === 'visible' && target.getClientRects().length > 0
   const isImage = (target: HTMLElement): boolean => target instanceof HTMLImageElement || target.dataset.richCopy === 'image'
-  const imageOf = (target: HTMLElement): HTMLImageElement | null => target instanceof HTMLImageElement ? target
-    : target.dataset.richCopy === 'image' ? target.querySelector('img') : null
+  const imageOf = (target: HTMLElement): HTMLImageElement | null => {
+    if (target instanceof HTMLImageElement) return target
+    return target.dataset.richCopy === 'image' ? target.querySelector('img') : null
+  }
   const layout = (): void => {
     frame = 0
     for (const [target, entry] of entries) {
@@ -74,8 +76,10 @@ export function installRichCopy(labels: DesktopRichCopyLabels, write: (value: De
       syncPopover(entry.button, visible)
       entry.button.toggleAttribute('data-visible', visible)
       entry.button.disabled = !allowedTarget
-      const label = isImage(target) ? labels.image
-        : target instanceof HTMLAnchorElement && labels.menu !== undefined ? labels.menu.copyLink : labels.text
+      const label = (() => {
+        if (isImage(target)) return labels.image
+        return target instanceof HTMLAnchorElement && labels.menu !== undefined ? labels.menu.copyLink : labels.text
+      })()
       entry.button.setAttribute('aria-label', label)
       entry.tip.textContent = label
       entry.button.style.left = `${Math.max(2, Math.min(innerWidth - size - 2, rect.right - size - 4))}px`
@@ -172,9 +176,13 @@ export function installRichCopy(labels: DesktopRichCopyLabels, write: (value: De
         event.stopPropagation()
         const image = imageOf(target)
         const selection = richCopySelection()
-        const value: DesktopRichCopyValue = selection !== undefined ? { kind: 'text', text: richCopyText(selection) } : isImage(target)
-          ? { kind: 'image', data: image !== null && image.complete && image.naturalWidth > 0 ? image.currentSrc : '' }
-          : { kind: 'text', text: target instanceof HTMLAnchorElement ? target.getAttribute('href') ?? '' : richCopyText(target) }
+        const value: DesktopRichCopyValue = (() => {
+          if (selection !== undefined) return { kind: 'text', text: richCopyText(selection) }
+          if (isImage(target)) {
+            return { kind: 'image', data: image !== null && image.complete && image.naturalWidth > 0 ? image.currentSrc : '' }
+          }
+          return { kind: 'text', text: target instanceof HTMLAnchorElement ? target.getAttribute('href') ?? '' : richCopyText(target) }
+        })()
         pending = true
         void write(value).then(showOutcome, () => { showOutcome(false) }).finally(() => { pending = false })
       })

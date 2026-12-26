@@ -1,4 +1,5 @@
 /** Guest preload exposes only a registered mount's JSON transport, never Electron or host APIs. */
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import { contextBridge, ipcRenderer } from 'electron'
 import { DESKTOP_IPC } from './ipc.ts'
 import type { DesktopRichBootstrap } from './rich-types.ts'
@@ -8,7 +9,7 @@ if (process.isMainFrame && location.protocol === 'dsh-app:') {
   const bootstrap: unknown = ipcRenderer.sendSync(DESKTOP_IPC.richBootstrap)
   if (typeof bootstrap !== 'object' || bootstrap === null || !('mountId' in bootstrap) || !('mountNonce' in bootstrap)
     || typeof bootstrap.mountId !== 'string' || typeof bootstrap.mountNonce !== 'string') {
-    throw new Error('desktop rich: unregistered guest document')
+    throw new HarnessError('desktop rich: unregistered guest document', 'RICH_GUEST_UNREGISTERED')
   }
   const identity: DesktopRichBootstrap = { mountId: bootstrap.mountId, mountNonce: bootstrap.mountNonce }
   if ('copy' in bootstrap && bootstrap.copy !== undefined) {
@@ -36,7 +37,9 @@ if (process.isMainFrame && location.protocol === 'dsh-app:') {
         if (packetCount === 101) ipcRenderer.send(DESKTOP_IPC.richFromGuest, { ...identity, packet: { type: 'native.packet-limit' } })
         return
       }
-      if (new TextEncoder().encode(JSON.stringify(packet)).byteLength > 128 * 1024) throw new Error('RICH_GUEST_PACKET_TOO_LARGE')
+      if (new TextEncoder().encode(JSON.stringify(packet)).byteLength > 128 * 1024) {
+        throw new HarnessError('RICH_GUEST_PACKET_TOO_LARGE', 'RICH_GUEST_PACKET_TOO_LARGE')
+      }
       ipcRenderer.send(DESKTOP_IPC.richFromGuest, { ...identity, packet })
     },
     subscribe(listener: (packet: Record<string, unknown>) => void): () => void {

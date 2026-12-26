@@ -1,5 +1,6 @@
 /** Launch the Desktop profile through the Web application and report its URL to Electron. */
 
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import { delimiter, isAbsolute, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { randomUUID } from 'node:crypto'
@@ -99,7 +100,9 @@ async function main(): Promise<void> {
       if (!('requestId' in message) || !Number.isSafeInteger(message.requestId)) return
       void (async () => {
         try {
-          if (stopping !== undefined || control.indexInjections === undefined) throw new Error('desktop boot: Host is unavailable')
+          if (stopping !== undefined || control.indexInjections === undefined) {
+            throw new HarnessError('desktop boot: Host is unavailable', 'DESKTOP_HOST_UNAVAILABLE')
+          }
           await send({ type: 'index-injections', requestId: message.requestId, injections: control.indexInjections() })
         } catch (error) {
           await send({ type: 'index-injections', requestId: message.requestId, injections: [],

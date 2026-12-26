@@ -1,4 +1,5 @@
 /** Disposable native renderers for untrusted rich documents, with main-owned transport and revocation. */
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import { randomUUID } from 'node:crypto'
 import { clipboard, ClipboardItem, Menu, nativeImage, session, shell, type IpcMainEvent, type Session, type WebContents } from 'electron'
 import { richExternalUrl } from './rich-links.ts'
@@ -39,7 +40,7 @@ export class DesktopRichGuests {
   acquire(owner: WebContents, value: unknown): DesktopRichReservation {
     const request = readRichRequest(value)
     if ([...this.leases.values()].some(lease => lease.owner === owner && lease.mountId === request.mountId)) {
-      throw new Error('desktop rich: mount already reserved')
+      throw new HarnessError('desktop rich: mount already reserved', 'RICH_MOUNT_RESERVED')
     }
     const id = 'dsh-rich-' + randomUUID()
     const partition = id
@@ -147,7 +148,9 @@ export class DesktopRichGuests {
   private async start(lease: RichLease, guest: WebContents): Promise<void> {
     if (guest.isDestroyed() || !this.leases.has(lease.id)) return
     const guestPid = guest.getOSProcessId()
-    if (guestPid <= 0 || guestPid === lease.owner.getOSProcessId()) throw new Error('desktop rich: renderer isolation unavailable')
+    if (guestPid <= 0 || guestPid === lease.owner.getOSProcessId()) {
+      throw new HarnessError('desktop rich: renderer isolation unavailable', 'RICH_RENDERER_ISOLATION_UNAVAILABLE')
+    }
     guest.setWebRTCIPHandlingPolicy('disable_non_proxied_udp')
     guest.debugger.attach('1.3')
     guest.debugger.on('message', (_event, method, params: Record<string, unknown>) => {
@@ -246,7 +249,7 @@ export class DesktopRichGuests {
   send(owner: WebContents, id: unknown, value: unknown): void {
     const lease = typeof id === 'string' ? this.leases.get(id) : undefined
     if (lease === undefined || lease.owner !== owner || !lease.ready || lease.guest === undefined || lease.guest.isDestroyed()) {
-      throw new Error('desktop rich: unavailable lease')
+      throw new HarnessError('desktop rich: unavailable lease', 'RICH_LEASE_UNAVAILABLE')
     }
     lease.guest.send(DESKTOP_IPC.richToGuest, readRichPacket(value, 'host-to-guest'))
   }
@@ -259,10 +262,10 @@ export class DesktopRichGuests {
 
   /** @param owner - authenticated application renderer. @param id - lease. @returns after renderer destruction and storage cleanup. */
   async release(owner: WebContents, id: unknown): Promise<void> {
-    if (typeof id !== 'string') throw new Error('desktop rich: invalid lease')
+    if (typeof id !== 'string') throw new HarnessError('desktop rich: invalid lease', 'RICH_INVALID_LEASE')
     const lease = this.leases.get(id)
     if (lease === undefined) return
-    if (lease.owner !== owner) throw new Error('desktop rich: lease belongs to another window')
+    if (lease.owner !== owner) throw new HarnessError('desktop rich: lease belongs to another window', 'RICH_LEASE_OWNER_MISMATCH')
     lease.ready = false
     this.leases.delete(lease.id)
     this.bySession.delete(lease.browserSession)

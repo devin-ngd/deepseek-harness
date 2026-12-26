@@ -72,9 +72,14 @@ const menuLabels = { plain: 'Copy plain text', markdown: 'Copy Markdown', copyLi
 async function mounted(pid = 2, copying = false, actions = false) {
   const manager = fixtureManager(new DesktopRichGuests('/trusted/preload-rich.cjs'))
   const owner = contents(1)
-  const reservation = manager.acquire(fixtureOwner(owner), { ...request, ...copying ? {
-    copy: { text: 'Copy this section', image: 'Copy image', copied: 'Copied', failed: 'Could not copy', ...actions ? { menu: menuLabels } : {} },
-  } : {} })
+  const reservation = manager.acquire(fixtureOwner(owner), { ...request, ...(() => {
+    if (copying) {
+      return {
+        copy: { text: 'Copy this section', image: 'Copy image', copied: 'Copied', failed: 'Could not copy', ...actions ? { menu: menuLabels } : {} },
+      }
+    }
+    return {}
+  })() })
   const browserSession = native.sessions.get(reservation.partition)
   const guest = contents(pid, browserSession)
   const preventDefault = vi.fn()
@@ -96,6 +101,9 @@ it('rejects non-JSON, deeply nested and oversized native packets', () => {
   let nested: Record<string, unknown> = {}
   for (let i = 0; i < 18; i++) nested = { child: nested }
   expect(() => readRichPacket(nested)).toThrow('nesting')
+  expect(() => readRichPacket(nested)).toThrow(expect.objectContaining({ code: 'RICH_PACKET_TOO_DEEP' }))
+  const oversized = { text: 'x'.repeat(128 * 1024) }
+  expect(() => readRichPacket(oversized, 'guest-to-host')).toThrow(expect.objectContaining({ code: 'RICH_GUEST_PACKET_TOO_LARGE' }))
 })
 
 it('validates copy labels before reserving a guest', () => {
