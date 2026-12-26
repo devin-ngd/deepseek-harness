@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
-import Gateway from '@deepseek-ai/dsh-api-gateway'
+import assert from 'node:assert/strict'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { sourceComposition } from './source-composition.ts'
 import { installFourResponses, realReplayPorts, RealFollowPump } from './replay-host.ts'
@@ -41,7 +41,7 @@ export async function nativeReplayLab(world: string, mode: 'create' | 'reopen', 
     if (failures.length) throw new AggregateError(failures, 'Phase11 service cleanup failed')
   }
   try {
-    await ctx.plugin(Gateway)
+    assert.ok(ctx.typertGateway, 'Source profile must provide Gateway')
     const replay = await installFourResponses(ctx, world, policy.publications)
     const sessionId = SessionId('phase11-session')
     if (mode === 'create') {

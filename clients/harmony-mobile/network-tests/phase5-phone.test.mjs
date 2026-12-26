@@ -47,7 +47,14 @@ test('decoded native provider and scoped Chrome form complete fixed real DSH rep
       assert.ok(!(await page.locator('#transcript').textContent()).includes('Current runtime context'))
       assert.ok(!(await page.locator('#transcript').textContent()).includes('Interactive input {'))
       const mount = await core.mount(reference)
-      await page.evaluate(mountId => { window.lastGuestSeq=0; window.addEventListener('message',event=>{if(event.source===document.querySelector('#rich').contentWindow&&event.data?.mountId===mountId&&Number.isSafeInteger(event.data.seq))window.lastGuestSeq=Math.max(window.lastGuestSeq,event.data.seq)}) }, mount.mountId)
+      await page.evaluate(mountId => {
+        window.lastGuestSeq = 0
+        window.addEventListener('message', event => {
+          if (event.source !== document.querySelector('#rich').contentWindow || event.data?.mountId !== mountId) return
+          if (event.data.type === 'approval.decide' || !Number.isSafeInteger(event.data.seq)) return
+          window.lastGuestSeq = Math.max(window.lastGuestSeq, event.data.seq)
+        })
+      }, mount.mountId)
       await page.addScriptTag({ type: 'module', content: bundle + '\nwindow.mobileRenderer=new BrowserRichRenderer(document.querySelector("#rich"),{request:(op,payload)=>window.__trustedRichRequest(op,payload)},{rendererVersion:MOBILE_RENDERER_VERSION,packetBytes:131072,maxPackets:256});' })
       await page.waitForFunction(() => window.mobileRenderer !== undefined)
       assert.equal(await page.evaluate(mount => window.mobileRenderer.open(mount), mount), true)
@@ -73,13 +80,29 @@ test('decoded native provider and scoped Chrome form complete fixed real DSH rep
       assert.deepEqual(layout, { overflow: false, touch: true, chart: true, codeScrollable: true }); assertions.push(`form/chart/long-code/touch layout ${width}px`)
       assert.equal(await frame.locator('body').evaluate(() => { try { void parent.__trustedRichRequest; return false } catch (error) { return error.name === 'SecurityError' } }), true)
       assert.equal(await frame.locator('body').evaluate(() => typeof window.dshDesktop), 'undefined')
-      const nextSeq = await page.evaluate(() => window.lastGuestSeq + 1), priorTask = model.view.task
-      await frame.locator('body').evaluate((body, envelope) => window.richGuest.send(envelope), { protocol: 'lumina-rich/1', mountId: mount.mountId, renderRevision: mount.snapshot.scope.renderRevision, seq: nextSeq, packetId: 'fake-approval', type: 'approval.decide', payload: { approved: true } })
-      try { await page.waitForFunction(() => window.mobileRenderer.error === 'forbidden') }
-      catch (error) {
-        console.log('PHASE5_FORBIDDEN_DIAGNOSTIC', JSON.stringify(await page.evaluate(() => ({ error: window.mobileRenderer.error, lastGuestSeq: window.lastGuestSeq }))), 'width', width, 'sentSeq', nextSeq)
-        throw error
+      const priorTask = model.view.task
+      // A resize can consume the observed sequence between the parent read and the guest send.
+      let seq = await page.evaluate(() => window.lastGuestSeq + 1)
+      for (;;) {
+        const code = await frame.locator('body').evaluate((_body, envelope) => new Promise(resolve => {
+          const remove = window.richGuest.subscribe(packet => {
+            if (packet.type !== 'result' || packet.payload.requestId !== envelope.packetId) return
+            clearTimeout(timer)
+            remove()
+            resolve(packet.payload.error?.code)
+          })
+          const timer = setTimeout(() => { remove(); resolve('unconfirmed') }, 1500)
+          window.richGuest.send(envelope)
+        }), { protocol: 'lumina-rich/1', mountId: mount.mountId, renderRevision: mount.snapshot.scope.renderRevision, seq, packetId: 'fake-approval-' + seq, type: 'approval.decide', payload: { approved: true } })
+        if (code !== 'sequence-gap') {
+          assert.equal(code, 'forbidden')
+          break
+        }
+        const latest = await page.evaluate(() => window.lastGuestSeq)
+        assert.ok(latest >= seq && latest < 256)
+        seq = latest + 1
       }
+      assert.equal(await page.evaluate(() => window.mobileRenderer.error), 'forbidden')
       assert.equal(model.view.task, priorTask)
       assertions.push(`correctly scoped arbitrary rich packet cannot forge native approval ${width}px`)
       assertions.push(`opaque guest cannot access parent provider, credentials or desktop bridge ${width}px`)

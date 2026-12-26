@@ -5,7 +5,6 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, it, vi } from 'vitest'
-import Gateway from '@deepseek-ai/dsh-api-gateway'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { sourceComposition } from '../integration/source-composition.ts'
 import { installFourResponses, realReplayPorts, RealFollowPump } from '../integration/replay-host.ts'
@@ -26,7 +25,7 @@ it('separate phone process connects to actual BFF Gateway and Session/Rich servi
   let carrier: Awaited<ReturnType<typeof startLoopbackBff>> | undefined
   let journal: FollowJournal | undefined
   try {
-    await ctx.plugin(Gateway)
+    expect(ctx.typertGateway).toBeDefined()
     const replay = await installFourResponses(ctx, world)
     const upload = vi.spyOn(ctx.deepseekLlmApiExtensions, 'prepare').mockImplementation(async () => { throw new Error('UPLOAD_DISABLED') })
     const requests: string[] = []; ctx.on('llm-replay/request', request => { requests.push(JSON.stringify(request.messages)) })

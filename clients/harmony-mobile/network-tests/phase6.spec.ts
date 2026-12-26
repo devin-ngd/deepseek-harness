@@ -3,7 +3,6 @@ import { join } from 'node:path'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { expect, it, vi } from 'vitest'
-import Gateway from '@deepseek-ai/dsh-api-gateway'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { sourceComposition } from '../integration/source-composition.ts'
 import { installFourResponses, realReplayPorts, RealFollowPump } from '../integration/replay-host.ts'
@@ -26,7 +25,7 @@ it('scoped real Workspace/Session pagination and synthetic image bytes traverse 
   const ctx = await sourceComposition(world)
   let carrier: Awaited<ReturnType<typeof startLoopbackBff>> | undefined, pump: RealFollowPump | undefined, adapter: RestrictedDesktopAdapter | undefined, transport: NetworkPhone | undefined
   try {
-    await ctx.plugin(Gateway); await installFourResponses(ctx, world)
+    expect(ctx.typertGateway).toBeDefined(); await installFourResponses(ctx, world)
     const upload = vi.spyOn(ctx.deepseekLlmApiExtensions, 'prepare').mockImplementation(async () => { throw new Error('UPLOAD_DISABLED') })
     const prompt = vi.spyOn(ctx.sessionController, 'prompt')
     const projects = []
