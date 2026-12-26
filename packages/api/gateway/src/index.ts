@@ -5,6 +5,7 @@
  * @module @deepseek-ai/dsh-api-gateway
  */
 
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import { randomUUID } from 'node:crypto'
 import { Context, Service, symbols } from '@deepseek-ai/cordis'
 import type {
@@ -334,7 +335,9 @@ export class TypertGatewayService extends Service implements TypertGateway {
    * @returns a scoped handle for the lifetime of that carrier.
    */
   registerRemoteEventParticipant(policy: RemoteEventParticipantPolicy): RemoteEventParticipant {
-    if (this.remoteEventParticipantsClosed) throw new Error('Remote event participant registration is closed')
+    if (this.remoteEventParticipantsClosed) {
+      throw new HarnessError('Remote event participant registration is closed', 'GATEWAY_REGISTRATION_CLOSED')
+    }
     const registration = { ...policy }
     this.remoteEventParticipants.add(registration)
     return {
