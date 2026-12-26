@@ -25,6 +25,8 @@ With `dsh-web-fetch-http`, the harness can fetch HTTP(S) pages through the web s
 <a id="use-this-package"></a>
 ## Use this package
 
+A pinned lookup with no validated address in the requested family reports `ENOTFOUND` and the hostname. Cancellation during resolution preserves the caller’s reason in `cause` and reports `ABORTED`.
+
 Mount the provider in a composition that already loads the web service; it registers as the `http` fetch provider, so `ctx.web.fetch()` resolves it automatically when it is the only usable fetch backend — or pin it with `fetchProvider: http`.
 
 ### When to choose it

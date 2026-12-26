@@ -25,6 +25,8 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+固定地址查询在指定地址族中找不到已验证地址时，会报告 `ENOTFOUND` 和主机名。解析期间取消会报 `ABORTED`，并在 `cause` 中保留调用方的取消原因。
+
 在已加载 web 服务的组合中挂载本提供方；它以 `http` 抓取提供方身份注册，因此当它是唯一可用的抓取后端时，`ctx.web.fetch()` 会自动解析到它——也可以用 `fetchProvider: http` 固定。
 
 ### 何时选择

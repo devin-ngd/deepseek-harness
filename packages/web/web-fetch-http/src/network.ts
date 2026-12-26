@@ -218,16 +218,15 @@ export function createPinnedLookup(addresses: readonly PublicAddress[]): (
   callback: LookupCallback,
 ) => void {
   return (hostname: string, options: LookupOptions, callback: LookupCallback): void => {
-    const family = typeof options.family === 'number'
-      ? options.family
-      : options.family === 'IPv4' ? 4 : options.family === 'IPv6' ? 6 : 0
+    const family = (() => {
+      if (typeof options.family === 'number') return options.family
+      if (options.family === 'IPv4') return 4
+      return options.family === 'IPv6' ? 6 : 0
+    })()
     const eligible = family === 0 ? addresses : addresses.filter(address => address.family === family)
     const selected = eligible[0]
     if (selected === undefined) {
-      const error = Object.assign(new Error(`no validated address for ${hostname} in family ${family}`), {
-        code: 'ENOTFOUND',
-        hostname,
-      })
+      const error = Object.assign(new WebError(`no validated address for ${hostname} in family ${family}`, 'ENOTFOUND'), { hostname })
       callback(error, options.all === true ? [] : '', family)
       return
     }
@@ -241,7 +240,10 @@ export function createPinnedLookup(addresses: readonly PublicAddress[]): (
 
 /** Race a non-cancellable OS lookup without letting it delay tool cancellation. */
 function raceWithSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-  const abortError = () => new Error('web fetch aborted during hostname resolution', { cause: signal.reason })
+  const abortError = () => Object.assign(
+    new WebError('web fetch aborted during hostname resolution', 'ABORTED', { cause: signal.reason }),
+    { name: 'AbortError' },
+  )
   if (signal.aborted) return Promise.reject(abortError())
   return new Promise<T>((resolve, reject) => {
     const abort = () => { reject(abortError()) }

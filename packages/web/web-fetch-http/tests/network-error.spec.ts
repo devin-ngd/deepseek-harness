@@ -1,6 +1,22 @@
 import { describe, expect, it, vi } from 'vitest'
 import { HttpFetchProvider } from '@deepseek-ai/dsh-web-fetch-http'
 
+import { createPinnedLookup, resolvePublicAddresses } from '../src/network.ts'
+
+it('retains DNS error fields when a pinned address has the wrong family', () => {
+  const lookup = createPinnedLookup([{ address: '8.8.8.8', family: 4 }])
+  const callback = vi.fn()
+  lookup('origin.test', { family: 6 }, callback)
+  expect(callback).toHaveBeenCalledWith(expect.objectContaining({ code: 'ENOTFOUND', hostname: 'origin.test' }), '', 6)
+})
+
+it('retains the cancellation reason while a resolver is pending', async () => {
+  const controller = new AbortController()
+  const result = resolvePublicAddresses('origin.test', controller.signal, () => new Promise(() => {}))
+  controller.abort('cancelled by caller')
+  await expect(result).rejects.toMatchObject({ name: 'AbortError', code: 'ABORTED', cause: 'cancelled by caller' })
+})
+
 const failure = vi.hoisted((): { value: unknown } => ({ value: undefined }))
 
 vi.mock('undici', () => ({
